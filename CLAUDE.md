@@ -10,20 +10,26 @@ This is a public portfolio project on quantitative derivatives pricing in Python
 
 Every piece of code delivered in this repository must be explainable by the owner in a technical interview, without help and without rereading the code. This rule takes precedence over performance, brevity and elegance.
 
-Every module ships together with its explanation, written in [docs/theory.md](docs/theory.md), [docs/interview-guide.md](docs/interview-guide.md) and, for structural choices, the decision log in [docs/architecture.md](docs/architecture.md). The explanation covers:
+"Explainable" means the whole module, not only its algorithm. In an interview the owner must be able to explain what the module is for, how the code is organised, how it behaves on bad input, how it is tested and where it would break, as well as the maths. The algorithm is one part of the explanation, not its centre.
 
-1. **Algorithm, step by step**: what the code does, in the order it does it.
-2. **Complexity**: time and memory, as a function of the relevant sizes (number of paths, time steps, tree nodes, solver iterations).
-3. **Numerical stability**: where precision can be lost (cancellation, overflow, division by small numbers, CDF tails) and how the code guards against it.
-4. **Edge cases**: inputs at or near the boundary of the domain (expiry close to zero, zero or extreme volatility, deep ITM/OTM, degenerate curves) and the documented behaviour for each.
-5. **Alternatives rejected, and why**: the other methods that were considered and the reason they were not chosen.
-6. **Accuracy vs performance trade-offs**: tolerances, number of paths or steps, and what was given up for what.
-7. **What the tests prove**: for each test or group of tests, the property it establishes (reference value, invariant, convergence, round-trip) and what it does *not* prove.
+Every module ships together with its explanation, written in [docs/interview-guide.md](docs/interview-guide.md) (the full module walkthrough), [docs/theory.md](docs/theory.md) (the model and the maths) and, for structural choices, the decision log in [docs/architecture.md](docs/architecture.md). The explanation covers, in a balanced way:
+
+1. **Purpose and place in the project**: the problem the module solves, who calls it, and how it fits with the other modules.
+2. **Inputs, outputs and public API**: function signatures, types, return values, and conventions (units, sign conventions, call/put flags, Greek scaling, day counts).
+3. **Code structure**: files and their responsibilities, the call flow from the public function down to the helpers, the dependencies used and why each one exists.
+4. **Algorithm, when there is one**: what the code computes, step by step, in the order it does it.
+5. **Design choices and rejected alternatives**: what was chosen (API shape, data structures, numerical method, library vs own code), what else was considered, and the trade-offs, including accuracy vs performance.
+6. **Error handling, input validation and edge cases**: what is validated and where, what is raised or returned on invalid input, numerical stability (cancellation, overflow, small divisors, CDF tails), and the documented behaviour at the boundaries of the domain (expiry close to zero, zero or extreme volatility, deep ITM/OTM, degenerate curves).
+7. **Tests**: what is tested, where the reference values come from, the property each test group establishes (reference value, invariant, convergence, round-trip) and what the tests do *not* prove.
+8. **Performance and complexity, when relevant**: time and memory in terms of the relevant sizes (paths, steps, nodes, iterations), without over-optimising. Performance claims are measured, never guessed.
+9. **Known limitations and extensions**: what would break or be missing in a production setting, and the natural next steps.
+10. **Likely interview questions on the code itself**: questions about the implementation, the API, the tests and the design, not only about the finance or the maths.
 
 Consequences:
 
 - **No clever or black-box code.** No obscure idioms, no unexplained magic constants, no dependency used for a core algorithm the owner cannot describe. Library calls are allowed for building blocks (e.g. the normal CDF), but the choice is documented.
 - **If a choice cannot be justified simply, choose the simple option.** A slower but explainable method beats a faster one that cannot be defended in two minutes.
+- **The oral test is the whole module.** The owner can walk through the module end to end (purpose, API, code structure, algorithm, choices, error handling, tests, limits) in 2 minutes without rereading the code.
 - **A module without its explanation is not delivered.** Code and documentation land in the same phase.
 
 ## Rules

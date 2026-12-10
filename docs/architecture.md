@@ -8,6 +8,23 @@
 - **Pure, stateless pricing functions** wherever possible, so they are easy to test and to explain.
 - **Market data and product definitions kept separate from models.** Products describe *what* is priced, models describe *how*.
 - **One source of truth for test cases**: shared JSON files that both languages consume.
+- **Every module explainable as a whole.** The layout below is kept simple enough that the owner can explain any module entirely, code included, in 2 minutes without rereading it: its purpose and place in the project, its public API and conventions, its files and call flow, its dependencies and why they exist, its algorithm when there is one, its error handling, its tests and its limits. The full walkthrough for each module lives in [interview-guide.md](interview-guide.md).
+
+## Explaining a module from this document
+
+For each module, this document should let the owner answer the structural part of the walkthrough:
+
+- **Where it sits**: which modules it calls and which modules call it (see the tables and the data flow below).
+- **What it exposes**: the public functions, their inputs and outputs, and the conventions they follow (units, signs, flags).
+- **How it is built**: its files, the call flow from the public function to the helpers, and each external dependency with the reason it is used.
+- **Why it is built that way**: the decision log entries that shaped it, with the alternatives rejected.
+
+## Conventions shared by all modules
+
+- Units: rates and volatilities as decimals (0.05, not 5), time in years, prices in the currency of the underlying.
+- Inputs are validated at the public API boundary; internal helpers assume valid inputs. The exact policy (exceptions raised, messages) is defined in Phase 2 and recorded in the decision log.
+- Pure functions: no global state, no hidden caching; randomness only through an explicit seed or generator argument.
+- Dependencies are kept minimal and each one is justified (for example the normal CDF); a core algorithm is never delegated to a library the owner cannot describe.
 
 ## Planned Python modules (`python/quant_pricing/`)
 
@@ -64,7 +81,7 @@ Naming follows each language's conventions: `black_scholes_price` in Python beco
 
 ## Decision log
 
-**Rule: one structural choice = one decision log entry.** A choice is structural when it shapes the API, the module layout, the numerical method of a module, the validation strategy or the scope of a phase. Entries are written in the same phase as the code they describe, so that every choice can be explained and defended in an interview.
+**Rule: one structural choice = one decision log entry.** A choice is structural when it shapes the API, the module layout, the numerical method of a module, the validation strategy or the scope of a phase. Entries are written in the same phase as the code they describe, so that every choice can be explained and defended in an interview. Choices about code structure, API shape, error handling, dependencies and testing count as much as choices of numerical method.
 
 Entries are never deleted. When a decision is reversed, the old entry is marked *Superseded by ADR-NNN* and a new entry explains why.
 
@@ -79,7 +96,7 @@ Entries are never deleted. When a decision is reversed, the old entry is marked 
 - **Decision**: what was chosen, in one or two sentences.
 - **Alternatives**: the other options considered, and why each one was rejected.
 - **Consequences**: what becomes easier, what becomes harder, and what is given up
-  (accuracy, performance, scope, explainability).
+  (accuracy, performance, scope, explainability, testability, maintainability).
 ```
 
 ### Entries
