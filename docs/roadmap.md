@@ -2,6 +2,8 @@
 
 The project is delivered in six phases, one at a time. A phase is done only when all of its exit criteria are met and the owner has validated it.
 
+**Oral exit criterion (applies to every phase).** The owner can explain each module of the phase (its algorithm and the choices behind it, including the rejected alternatives) out loud in 2 minutes, without rereading the code. **A phase is not done until this criterion is met**, even if all tests pass. The material for this explanation lives in [interview-guide.md](interview-guide.md), [theory.md](theory.md) and the decision log in [architecture.md](architecture.md).
+
 ---
 
 ## Phase 1: Project skeleton and scoping documentation ✅
@@ -18,6 +20,10 @@ The project is delivered in six phases, one at a time. A phase is done only when
 **What I must be able to explain**
 - Why the project is split into phases, and why there are two languages.
 - The validation strategy: reference values, shared JSON test cases, cross-validation.
+
+**Oral exit criterion**
+- In 2 minutes, without rereading the documents: the phased approach, the two-language choice and the validation strategy, with the alternatives rejected (decision log entries ADR-001 and ADR-002).
+- This criterion was added after the phase was validated; the owner confirms it is met before Phase 2 starts.
 
 ---
 
@@ -44,6 +50,10 @@ The project is delivered in six phases, one at a time. A phase is done only when
 - What each Greek measures and how a trader uses it for hedging.
 - Why implied volatility has no closed form, and how Newton-Raphson converges (and when it does not).
 
+**Oral exit criterion**
+- For each of `black_scholes`, `greeks` and `implied_vol`: in 2 minutes, without rereading the code, the algorithm step by step, its complexity, the numerical pitfalls and edge cases, the choices made (normal CDF, solver, fallback, tolerances) and the alternatives rejected.
+- The phase is not done until this criterion is met.
+
 ---
 
 ## Phase 3: Python, European Monte Carlo
@@ -66,6 +76,10 @@ The project is delivered in six phases, one at a time. A phase is done only when
 - How to compute and interpret the standard error.
 - Why antithetic variates reduce variance, and when they do not help.
 - When Monte Carlo is preferred over closed-form solutions or PDE methods.
+
+**Oral exit criterion**
+- For `monte_carlo`: in 2 minutes, without rereading the code, the simulation algorithm, its complexity in paths and steps, the choices made (random number generator, seeding, exact simulation vs discretisation, antithetic variates) and the alternatives rejected.
+- The phase is not done until this criterion is met.
 
 ---
 
@@ -90,6 +104,10 @@ The project is delivered in six phases, one at a time. A phase is done only when
 - Mean reversion and volatility in Hull-White, and why the model fits the initial curve.
 - The difference between European and Bermudan exercise and why Bermudans need a lattice or a regression method.
 
+**Oral exit criterion**
+- For each of `rates/curve`, `rates/swaption_black` and `rates/hull_white`: in 2 minutes, without rereading the code, the algorithm, the choices made (interpolation, model, swaption method, lattice if built) and the alternatives rejected, including the reasons for any scope cut.
+- The phase is not done until this criterion is met.
+
 ---
 
 ## Phase 5: C# port, cross-validation, benchmarks
@@ -112,6 +130,10 @@ The project is delivered in six phases, one at a time. A phase is done only when
 - Sources of numerical differences (floating point, normal CDF implementation, random number generators).
 - Performance differences and their causes (interpreted vs JIT-compiled code, vectorisation).
 
+**Oral exit criterion**
+- In 2 minutes, without rereading the code: how the C# port and the shared test runner work, the porting choices (normal CDF, random numbers, tolerances), the benchmark protocol, and what the measured results show.
+- The phase is not done until this criterion is met.
+
 ---
 
 ## Phase 6: Final documentation and interview guide
@@ -129,3 +151,7 @@ The project is delivered in six phases, one at a time. A phase is done only when
 **What I must be able to explain**
 - The whole project end to end in 2 minutes, then in depth on any module.
 - The trade-offs made and what I would do next (stochastic volatility, local volatility, multi-curve framework, xVA).
+
+**Oral exit criterion**
+- The whole project in 2 minutes without notes, then any single module, picked at random, in 2 minutes: algorithm and choices, without rereading the code.
+- The phase, and the project, is not done until this criterion is met.
