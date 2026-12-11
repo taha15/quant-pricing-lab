@@ -118,7 +118,9 @@ The project is delivered in six phases, one at a time. A phase is done only when
 
 ---
 
-## Phase 5: C# port, cross-validation, benchmarks
+## Phase 5: C# port, cross-validation, benchmarks ✅ (102 C# tests and 130 Python tests passing; CI workflow documented but not pushed; owner oral validation pending)
+
+**Status**: every Python model is ported to C# (.NET 10, no NuGet dependency) with the same API and conventions (ADR-016 to ADR-020). A console test runner (ADR-019) checks 44 unit tests and all 57 shared JSON cases/outputs at their tolerances. `scripts/cross_validate.py` shows closed forms agreeing to 7.1e-15 at worst and Monte Carlo agreeing statistically. Benchmarks are measured on the build machine (docs/benchmarks.md): C# is 8× to 17× faster. **Open**: "CI is green": the GitHub Actions workflow is written in `csharp/README.md` but could not be pushed (token without `workflow` scope, ADR-022). Done **subject to** the owner adding the workflow and validating the oral exit criterion.
 
 **Scope**
 - C# implementation of everything from Phases 2 to 4, with the same API (adapted to .NET naming conventions).

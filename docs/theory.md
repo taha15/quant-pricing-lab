@@ -59,7 +59,7 @@ In the order of the code:
 5. Evaluate N(±d1), N(±d2) with `norm_cdf` and combine according to `option_type`.
 
 ### Numerical choices
-- **Normal CDF via `math.erf`**: N(x) = ½ [1 + erf(x/√2)]. `math.erf` is in the standard library, accurate to double precision, and the formula is one line that can be derived on a whiteboard. In the far left tail (x below about −8) the sum 1 + erf(x/√2) suffers cancellation: the absolute error stays around 1e-16 (irrelevant for prices quoted in currency units) but the relative error of very small probabilities is poor, and N(x) returns exactly 0 below about −8.3. `0.5 * math.erfc(−x/√2)` would keep full relative precision in the left tail; it was not used here because the brief asked for `math.erf` and prices only need absolute accuracy. This is noted as an extension.
+- **Normal CDF via `math.erf`**: N(x) = ½ [1 + erf(x/√2)]. `math.erf` is in the standard library, accurate to double precision, and the formula is one line that can be derived on a whiteboard. In the far left tail (x below about −8) the sum 1 + erf(x/√2) suffers cancellation: the absolute error stays around 1e-16 (irrelevant for prices quoted in currency units) but the relative error of very small probabilities is poor, and N(x) returns exactly 0 below about −8.3. `0.5 * math.erfc(−x/√2)` would keep full relative precision in the left tail; it was not used here because the brief asked for `math.erf` and prices only need absolute accuracy. This is noted as an extension; the C# port, which has to compute erf itself, uses the erfc form (section 8).
 - `ln(S/K)` is computed as `math.log(spot / strike)`; S and K are validated as strictly positive so the logarithm is always defined.
 - No clamping of the result to ≥ 0: in deep out-of-the-money cases the formula can return a value of order −1e-17 from rounding. It is left visible rather than hidden.
 
@@ -620,3 +620,67 @@ Decision (ADR-015): **not implemented in Phase 4**. A Hull-White trinomial tree 
 - J. Hull, A. White (1994), *Numerical procedures for implementing term structure models I: single-factor models*, Journal of Derivatives 2(1) (trinomial tree, for the deferred Bermudan).
 - F. Longstaff, E. Schwartz (2001), *Valuing American options by simulation: a simple least-squares approach*, Review of Financial Studies 14(1).
 - P. Glasserman (2003), *Monte Carlo Methods in Financial Engineering*, section 3.3 (exact simulation of Gaussian short-rate models with the discount factor).
+
+---
+
+## 8. C# port: numerical building blocks (Phase 5)
+
+The C# port (`csharp/src/QuantPricing`) uses the same models and formulas as sections 1 to 7; nothing in the finance changes. What changes is the numerical plumbing that Python takes from its standard library and .NET does not provide. This section covers those pieces and the differences they cause. Code walkthrough: interview guide, Phase 5; decisions: ADR-016 to ADR-022.
+
+### Assumptions
+- IEEE 754 double precision in both languages, so the same formula evaluated in the same order gives the same result up to the last bits of library functions (`exp`, `log`, `sqrt` are correctly rounded or nearly so in both runtimes, but not guaranteed identical).
+- The shared JSON references (sections 1 to 7) are independent of both implementations, so each language is validated on its own.
+
+### Formulas
+- **Error function, power series** (Abramowitz-Stegun 7.1.6), used for |x| < 2:
+
+  erf(x) = (2/√π) e^{−x²} Σ_{n≥0} 2ⁿ x^{2n+1} / (1·3·5···(2n+1)),
+
+  computed as t₀ = x, tₙ = tₙ₋₁ · 2x² / (2n+1), until a term is below 1e-17 times the sum. Every term has the sign of x, so there is no cancellation (the usual Taylor series of erf alternates in sign and loses digits for |x| above 1).
+- **Complementary error function, Laplace continued fraction** (Abramowitz-Stegun 7.1.14), used for x ≥ 2:
+
+  erfc(x) = (e^{−x²}/√π) · 1 / (x + (1/2) / (x + (2/2) / (x + (3/2) / (x + ···)))),
+
+  evaluated from the bottom up with 60 levels: tail = 0, then tail = (k/2)/(x + tail) for k = 60, …, 1.
+- erfc(−x) = 2 − erfc(x), erf(x) = 1 − erfc(x) for |x| ≥ 2, and **N(x) = ½ erfc(−x/√2)**.
+- **expm1** for |x| < 0.5: x + x²/2! + x³/3! + …, until a term is below 1e-17 times the sum; otherwise e^x − 1.
+- **Compensated (Neumaier) summation** for `math.fsum`: t = s + v; c += (s − t) + v if |s| ≥ |v|, else (v − t) + s; s = t; result s + c.
+- **Box-Muller** for normal draws: U₁ ∈ (0, 1], U₂ ∈ [0, 1), R = √(−2 ln U₁), Z₁ = R cos 2πU₂, Z₂ = R sin 2πU₂ are independent N(0, 1).
+
+### Intuition
+- The series is good where erf is far from ±1; the continued fraction is good in the tail, where erfc is small and must be computed directly to keep its relative accuracy. The switch at 2 is where both are accurate.
+- Writing N(x) with erfc means a probability of 1e-10 is computed as a small number directly, not as 1 minus something close to 1.
+- Box-Muller turns two uniforms into a point in the plane whose radius and angle have exactly the distribution of a 2-D standard normal.
+
+### Computation
+`NormalDistribution.Cdf(x)` → `Erfc(−x/√2)` → series branch (1 − series) if |x/√2| < 2, else continued fraction (or 2 − continued fraction for negative arguments). Every pricer that used `norm_cdf` in Python uses `NormalDistribution.Cdf` in C#. The Monte Carlo pricers create one `NormalGenerator(seed)` per call, as Python creates one `random.Random(seed)`.
+
+### Numerical choices
+- **Switch point 2, depth 60.** Measured on a Python prototype of exactly this code against CPython's `math.erf`/`math.erfc` (1 000 points per unit of x): the continued fraction with 60 levels has relative error ≤ 1.1e-15 on [2, 3] (depth 80 gives the same; starting at 1.5 the error rises to 1.9e-13); 1 − erf from the series has relative error ≤ 1.7e-13 on [0, 2], whereas at the first switch point tried, 3, it reached about 1e-12. On [3, 20] the relative error of erfc is ≤ 3e-14, growing with x² because e^{−x²} amplifies the rounding of x². |erf error| ≤ 1.2e-15 on [0, 3]; |N(x) error| ≤ 4.5e-16 on [−8, 8].
+- **N(x) via erfc**, not ½(1 + erf): same function, better left tail. It is the improvement suggested in section 1 for Python. As a consequence, N(−6) is 9.865876450377018e-10 in C#, 6e-16 relative from the erfc-based reference, while Python's `statistics.NormalDist().cdf(−6)` (which uses 1 + erf) gives 9.865876449133282e-10, wrong in the 10th digit. Prices are unaffected (they only need absolute accuracy).
+- **Tolerances of the unit tests** follow these measurements: erf to 2e-15 absolute, erfc to 1e-14 relative in the continued-fraction region and 5e-13 in the series region.
+- **Random numbers.** `new Random(seed)` with an explicit seed uses .NET's fixed legacy algorithm (a subtractive generator), so runs are reproducible. Box-Muller is exact (no approximation), so the Monte Carlo estimator is unbiased exactly as in Python; only the stream differs.
+- **Summation.** Neumaier's compensated sum has an error bound of about 2 ulps of the result independent of the number of terms, close to `math.fsum` (exactly rounded). Differences appear only in the last bits (see the cross-validation table in `csharp/README.md`).
+
+### Edge cases
+- erfc(+∞) = 0, erfc(−∞) = 2, erf(NaN) = NaN (the pricers reject NaN inputs earlier anyway).
+- e^{−x²} underflows for x above about 27, so N(x) = 0 below about −38.5 (Python's ½(1 + erf) returns 0 from about −8.3).
+- `Math.Exp` overflows to +∞ without an exception (Python raises `OverflowError`); `HullWhite.CouponBondValue` checks for +∞ explicitly so the root search for Jamshidian's x* still sees "bond value above 1" (the compensated sum would turn ∞ into NaN).
+- `Random` maps a seed s and −s to the same stream (checked); Python's seeds are distinct.
+
+### Alternatives considered
+- Rational (Chebyshev or minimax) approximations of erf/erfc (W. J. Cody 1969; Hart 1968; used by most numerical libraries): faster and full precision, rejected because they are tables of coefficients that cannot be derived or explained.
+- Abramowitz-Stegun 7.1.26: a short formula with an absolute error of 1.5e-7, too coarse for the 1e-11 tolerances of the Hull-White cases.
+- MathNet.Numerics: a library dependency for one function.
+- Normal sampling: Marsaglia's polar method (rejection loop), Ziggurat (tables), inverse CDF (needs an accurate inverse normal), Python's Kinderman-Monahan (more code, streams still different).
+
+### Limitations
+- Seeds are not portable between the two languages, so Monte Carlo cross-validation is statistical only (ADR-011): agreement of each language with the analytical price within 4 of its own standard errors.
+- The series and the continued fraction cost up to about 30 terms or 60 divisions per call; a production library would use a rational approximation.
+- Agreement between Python and C# proves the port is faithful, not that the model is right: a conceptual error copied into both languages would agree. Correctness rests on the independent references of the shared cases.
+
+### References
+- M. Abramowitz, I. Stegun (1964), *Handbook of Mathematical Functions*, formulas 7.1.6 (series for erf) and 7.1.14 (continued fraction for erfc), 7.1.26 (the rejected short approximation).
+- W. J. Cody (1969), *Rational Chebyshev approximations for the error function*, Mathematics of Computation 23(107) (the rejected rational approximation).
+- G. E. P. Box, M. E. Muller (1958), *A note on the generation of random normal deviates*, Annals of Mathematical Statistics 29(2).
+- A. Neumaier (1974), *Rundungsfehleranalyse einiger Verfahren zur Summation endlicher Summen*, ZAMM 54 (compensated summation).

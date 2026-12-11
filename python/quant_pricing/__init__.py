@@ -26,8 +26,9 @@ Implemented (Phase 4, interest rates):
   (hull_white.py).
 
 Planned: Bermudan swaptions (deferred, see docs/roadmap.md). The API is
-mirrored by the C# port (Phase 5) and validated against shared JSON test
-cases in ``tests/shared/``.
+mirrored by the C# port in ``csharp/`` (Phase 5); both languages are
+validated against the shared JSON test cases in ``tests/shared/`` and
+compared case by case by ``scripts/cross_validate.py``.
 """
 
 from .black_scholes import CALL, PUT, price
@@ -57,7 +58,7 @@ from .hull_white import (
     zero_coupon_bond_price,
 )
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 
 __all__ = [
     "CALL",

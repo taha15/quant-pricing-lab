@@ -1,6 +1,6 @@
 # Architecture
 
-> Status: Phase 2 modules (`black_scholes`, `greeks`, `implied_vol`), the Phase 3 module (`monte_carlo`) and the Phase 4 rates modules (`yield_curve`, `swaption`, `hull_white`) are implemented; the C# port is still planned. This document is updated to match what is actually built.
+> Status: Phase 2 modules (`black_scholes`, `greeks`, `implied_vol`), the Phase 3 module (`monte_carlo`) and the Phase 4 rates modules (`yield_curve`, `swaption`, `hull_white`) are implemented in Python, and Phase 5 ports all of them to C# (`csharp/`) with a shared-case test runner, a cross-validation script and benchmarks. This document is updated to match what is actually built.
 
 ## Design goals
 
@@ -22,7 +22,7 @@ For each module, this document should let the owner answer the structural part o
 ## Conventions shared by all modules
 
 - Units: rates and volatilities as decimals (0.05, not 5), time in years, prices in the currency of the underlying.
-- Inputs are validated at the public API boundary; internal helpers assume valid inputs. Policy (ADR-006): `TypeError` for a non-numeric input, `ValueError` with an explicit message for a value outside its domain, and a dedicated exception (`ImpliedVolatilityError`) for numerical failures.
+- Inputs are validated at the public API boundary; internal helpers assume valid inputs. Policy (ADR-006): `TypeError` for a non-numeric input, `ValueError` with an explicit message for a value outside its domain, and a dedicated exception (`ImpliedVolatilityError`) for numerical failures. The C# port applies the same rules at the same places with .NET exception types (ADR-018).
 - Pure functions: no global state, no hidden caching; randomness only through an explicit seed or generator argument.
 - Dependencies are kept minimal and each one is justified (for example the normal CDF); a core algorithm is never delegated to a library the owner cannot describe.
 
@@ -63,15 +63,53 @@ hull_white.py     black_scholes      (check_real_number, CALL/PUT)
 
 Tests live in `python/tests/` and use `unittest` (ADR-007). `test_shared_cases.py` runs the shared JSON cases of `tests/shared/black_scholes_cases.json`; `test_shared_monte_carlo_cases.py` runs `tests/shared/monte_carlo_cases.json` with a statistical tolerance (ADR-011); `test_shared_rates_cases.py` runs `tests/shared/rates_cases.json` (curves defined once at the top of the file, absolute tolerances).
 
-## Planned C# projects (`csharp/`)
+## C# projects (`csharp/`, Phase 5)
 
-| Project | Responsibility |
-|---------|----------------|
-| `QuantPricing` | Class library mirroring the Python modules (`BlackScholes`, `Greeks`, `ImpliedVol`, `MonteCarlo`, `YieldCurve`, `Swaption`, `HullWhite`; possibly grouped under a `Rates` namespace in C#) |
-| `QuantPricing.Tests` | Unit tests plus the runner for the shared JSON test cases |
-| `QuantPricing.Benchmarks` | Performance benchmarks (Phase 5) |
+Solution `csharp/QuantPricing.slnx`, target framework `net10.0` (the .NET LTS release installed for this phase), no NuGet package anywhere.
 
-Naming follows each language's conventions: `black_scholes_price` in Python becomes `BlackScholes.Price` in C#.
+| Project | Type | Responsibility |
+|---------|------|----------------|
+| `src/QuantPricing` | Class library | Port of every Python module, one file each, plus the building blocks Python gets from its standard library |
+| `tests/QuantPricing.Tests` | Console program | 44 unit tests and the runner of the shared JSON cases (58 tests); exit code 0/1 (ADR-019). `--values` mode prints the C# value of every shared case for `scripts/cross_validate.py` |
+| `benchmarks/QuantPricing.Benchmarks` | Console program | Stopwatch benchmarks mirrored by `scripts/benchmark_python.py` (ADR-021, [benchmarks.md](benchmarks.md)) |
+
+Files of the library and their Python counterpart:
+
+| C# file | Python counterpart | Content |
+|---------|--------------------|---------|
+| `BlackScholes.cs` | `black_scholes.py` | `Price`; internal `D1D2`, `DiscountedSpot`, `DiscountedStrike`, `IsDeterministic` |
+| `Greeks.cs` | `greeks.py` | `Delta`, `Gamma`, `Vega`, `Theta`, `Rho` |
+| `ImpliedVol.cs` | `implied_vol.py` | `ImpliedVolatility`, `ArbitrageBounds`, `ImpliedVolatilityException` |
+| `MonteCarlo.cs` | `monte_carlo.py` | `MonteCarloPrice`, `ConvergenceStudy`, records `MonteCarloResult`, `ConvergenceRow` |
+| `Rates/YieldCurve.cs` | `yield_curve.py` | `YieldCurve` (immutable class) |
+| `Rates/Swaption.cs` | `swaption.py` | `FixedLegSchedule`, `Annuity`, `ForwardSwapRate`, `BlackFormula`, `BlackSwaptionPrice`; enum `SwaptionType` |
+| `Rates/HullWhite.cs` | `hull_white.py` | `HullWhiteModel` (immutable class), `HullWhite.ZeroCouponBondPrice`, `ZeroCouponBondOptionPrice`, `JamshidianSwaptionPrice`, `MonteCarloSwaptionPrice` |
+| `Validation.cs` | helpers of `black_scholes.py`, `yield_curve.py` | Input checks, .NET exception policy (ADR-018) |
+| `OptionType.cs` | strings `"call"`/`"put"` | Enum `OptionType` (ADR-017) |
+| `NormalDistribution.cs` | `math.erf` | `Erf`, `Erfc`, `Cdf`, `Pdf`, `Z95` (ADR-016) |
+| `NormalGenerator.cs` | `random.Random.normalvariate` | Seeded Box-Muller generator (ADR-020) |
+| `Numerics.cs` | `math.fsum`, `math.expm1` | `CompensatedSum` (Neumaier), `Expm1` (Taylor series below 0.5) |
+
+Naming follows each language's conventions: `price` in Python becomes `BlackScholes.Price` in C#, `monte_carlo_price(..., num_paths=..., seed=...)` becomes `MonteCarlo.MonteCarloPrice(..., numPaths: ..., seed: ...)`. One namespace, `QuantPricing`; the `Rates/` folder only groups files (same reasoning as ADR-012). The full API mapping is in [csharp/README.md](../csharp/README.md).
+
+Dependency graph inside the library (same shape as Python):
+
+```
+class              depends on
+─────────────────  ─────────────────────────────────────────────────────
+NormalDistribution System.Math only
+Numerics           System.Math only
+Validation         OptionType
+BlackScholes       Validation, NormalDistribution
+Greeks             BlackScholes (helpers), Validation, NormalDistribution
+ImpliedVol         BlackScholes (Price, helpers), Greeks (Vega), Validation
+NormalGenerator    System.Random
+MonteCarlo         BlackScholes, Validation, NormalGenerator, Numerics, NormalDistribution (Z95)
+YieldCurve         Validation
+Swaption           YieldCurve, Validation, NormalDistribution, Numerics
+HullWhite(Model)   YieldCurve, Swaption (BlackFormula, schedule, accruals), MonteCarlo
+                   (MonteCarloResult, statistics, settings), NormalGenerator, Numerics
+```
 
 ## Data flow
 
@@ -92,7 +130,7 @@ Naming follows each language's conventions: `black_scholes_price` in Python beco
           (inputs + reference outputs + tolerance + source)
                  │                    │
                  ▼                    ▼
-       Python (unittest)       C# (dotnet test)
+       Python (unittest)    C# (console runner, ADR-019)
                  │                    │
                  └──────► compare ◄───┘
                    within documented tolerance
@@ -102,7 +140,7 @@ Naming follows each language's conventions: `black_scholes_price` in Python beco
 - Expected values come from independent references, never from either implementation alone.
 - Both test suites load the same files. A case that fails in one language only points to a porting bug.
 - Monte Carlo cases are checked statistically: the reference value must lie within a confidence interval built from the standard error. Python and C# random number generators differ, so exact agreement is not expected.
-- Phase 5 produces a cross-validation report listing the observed Python vs C# differences per case.
+- `scripts/cross_validate.py` runs the C# program in `--values` mode and the Python library on every shared case and prints the Python vs C# differences per case. Measured in Phase 5: the closed-form outputs (39 Black-Scholes/Greek outputs, 13 rates cases) are bit-identical except four, the largest difference being 7.1e-15 (Hull's call); the Monte Carlo prices of the two languages differ by −0.17 to +1.57 combined standard errors, and each is within 4 of its own standard errors of the reference. The full table is in [csharp/README.md](../csharp/README.md).
 
 ## Decision log
 
@@ -260,3 +298,66 @@ Entries are never deleted. When a decision is reversed, the old entry is marked 
 - **Decision**: not implemented in Phase 4; documented as the first extension of `hull_white.py` (theory section 7, "Bermudan swaptions: deferred").
 - **Alternatives**: a Hull-White trinomial tree (branching geometry and j_max switch, forward induction with Arrow-Debreu prices to fit the curve, exercise dates on the grid, convergence study); a PDE in x (Crank-Nicolson, boundary conditions); Longstaff-Schwartz regression on the exact Monte Carlo paths (choice of basis functions, in-sample bias, a lower bound only). Each is a module of its own size, with its own tests and convergence behaviour to explain.
 - **Consequences**: Phase 4 covers European exercise only. The delivered pieces (x-state, bond formula, exact sampler, Jamshidian as a European reference for a future tree) are the foundation for the extension. The owner can explain why Bermudans need a lattice or regression (continuation value depends on the state) without having to defend a rushed implementation.
+
+### ADR-016: Own error function in C# (power series and continued fraction)
+
+- **Status**: Accepted
+- **Phase**: 5
+- **Context**: the Python normal CDF uses `math.erf` (ADR-003). .NET's `System.Math` has no error function, and the shared cases need about 1e-12 accuracy (Hull-White swaptions are checked to 1e-11 absolute, Greeks to 1e-6 relative).
+- **Decision**: `NormalDistribution.Erf`/`Erfc` computed from two textbook expansions with no fitted coefficient: the positive-term power series erf(x) = 2/√π · e^{−x²} · Σ 2ⁿx^{2n+1}/(1·3·…·(2n+1)) for |x| < 2, and Laplace's continued fraction for erfc at x ≥ 2, evaluated bottom-up over 60 levels. N(x) = 0.5·erfc(−x/√2). The method was prototyped in Python against `math.erf`/`math.erfc` before porting; the switch point was moved from 3 to 2 after measuring the relative error of 1 − erf near 3 (about 1e-12) against that of the continued fraction at 2 (1.1e-15).
+- **Alternatives**: MathNet.Numerics (NuGet dependency for one function, code the owner cannot describe); W. J. Cody's or Hart's rational approximations (double precision, but tables of coefficients that cannot be explained); Abramowitz-Stegun 7.1.26 (error 1.5e-7, too coarse for the tolerances); numerical integration of e^{−t²} (slow, a quadrature to justify).
+- **Consequences**: accuracy measured against CPython: |erf error| ≤ 1.2e-15, N(x) within 5e-13 relative at the test points; slower than a rational approximation (up to ~30 series terms or 60 divisions), irrelevant at the measured 0.28 µs per Black-Scholes price. The C# CDF is more accurate than Python's in the far left tail (no 1 + erf cancellation).
+
+### ADR-017: Enums for the option and swaption types in C#
+
+- **Status**: Accepted
+- **Phase**: 5
+- **Context**: Python passes `"call"`/`"put"` and `"payer"`/`"receiver"` as strings validated at run time.
+- **Decision**: C# uses `enum OptionType { Call, Put }` and `enum SwaptionType { Payer, Receiver }`; the pricers still reject undefined enum values (reachable through a cast). The JSON runner maps the strings of the shared files to the enums.
+- **Alternatives**: strings, as in Python (identical API text, but a typo compiles and fails only at run time); booleans such as `isCall` (unreadable at call sites, does not extend).
+- **Consequences**: idiomatic, compile-time checked API; one documented difference from Python's signatures.
+
+### ADR-018: .NET exception policy for the C# port
+
+- **Status**: Accepted
+- **Phase**: 5
+- **Context**: Python's policy (ADR-006) is `TypeError` for a non-number, `ValueError` for a value outside its domain, dedicated exceptions for numerical failures. C# is statically typed and has its own exception conventions.
+- **Decision**: `ArgumentOutOfRangeException` (parameter name, value and explicit message) where Python raises `ValueError` for one value outside its domain, NaN and infinities included; `ArgumentException` for inconsistent inputs (lists of different lengths, tenors not increasing, undefined enum, Greeks at the kink, swap tenor not a whole number of periods); `ArgumentNullException` for null references; `ImpliedVolatilityException` for the solver (Python's `ImpliedVolatilityError`); `ArithmeticException` when Jamshidian's critical state cannot be bracketed (Python's `ArithmeticError`). No equivalent of `TypeError`: the compiler rejects wrong types. All checks are in the same places and with the same rules as in Python, mostly through `Validation.cs`.
+- **Alternatives**: a custom exception hierarchy (more types to learn, no gain over the BCL types every .NET developer knows); returning NaN (rejected in ADR-006 for the same reasons).
+- **Consequences**: callers can catch `ArgumentException` for every input error (the other two are subclasses); messages match the Python ones.
+
+### ADR-019: Console test runner instead of xUnit or NUnit
+
+- **Status**: Accepted
+- **Phase**: 5
+- **Context**: `CLAUDE.md` names xUnit or NUnit for C#. In the Phase 5 environment the NuGet restore of an xUnit project worked, but `dotnet test` failed: the vstest console "failed to connect to testhost process after 90 seconds" and aborted the run, so no xUnit test could be executed. The tests also had to read the shared JSON files and fail with a non-zero exit code.
+- **Decision**: `tests/QuantPricing.Tests` is a console program. `TestRunner` (a list of named test bodies; a test fails if its body throws) and `Check` (Close, RelativeClose, True, Equal, Throws) fit in under 100 lines. It prints PASS/FAIL per test and a summary, and exits with 0 or 1. It runs with `dotnet run --project csharp/tests/QuantPricing.Tests -c Release`. Same reasoning as ADR-007 (`unittest` instead of `pytest`).
+- **Alternatives**: xUnit or NUnit with `dotnet test` (not runnable here; would add three NuGet packages); xUnit v3, which can run a test project as an executable (another framework and its conventions to explain for no gain at this size).
+- **Consequences**: no dependency, readable output, works the same locally and in CI. No test filtering, parallel execution or IDE integration; moving to xUnit later only changes the wrapper (each `runner.Add` becomes a `[Fact]`), not the test logic. `CLAUDE.md` still names xUnit/NUnit and is left for the owner to update.
+
+### ADR-020: Box-Muller normal generator on a seeded System.Random
+
+- **Status**: Accepted
+- **Phase**: 5
+- **Context**: Python draws normals with `random.Random(seed).normalvariate` (ADR-010). .NET's `System.Random` has no normal sampler, and its uniform generator differs from Python's Mersenne Twister, so the streams cannot match anyway.
+- **Decision**: `NormalGenerator(seed)` wraps a private `new Random(seed)` and applies the Box-Muller transform: R = √(−2 ln U1), angle 2πU2, normals R cos and R sin, the second cached for the next call. U1 = 1 − `NextDouble()` lies in (0, 1], so the logarithm is finite. Monte Carlo checks across languages are statistical (ADR-011).
+- **Alternatives**: porting Python's Kinderman-Monahan method (more code, still different draws); Marsaglia's polar method (a rejection loop, same result); Ziggurat (fast, but precomputed tables); inverse-CDF sampling (needs an accurate inverse normal, which .NET does not have either); `Random.Shared` (not seedable).
+- **Consequences**: exact normal draws, reproducible for a given seed (the seeded `Random` algorithm is fixed by .NET for compatibility), half as many uniform draws as normals. Seeds are `int`; `Random` uses |seed|, so seeds 5 and −5 give the same stream (checked), unlike Python. The unit tests check the mean and the standard deviation of 200 000 draws within 4 standard errors.
+
+### ADR-021: Hand-written Stopwatch benchmarks instead of BenchmarkDotNet
+
+- **Status**: Accepted
+- **Phase**: 5
+- **Context**: the roadmap suggests BenchmarkDotNet for C# and `timeit` or `pytest-benchmark` for Python. The goal is to compare the same algorithms in two languages and explain the result in two minutes.
+- **Decision**: one small program per language with the same workloads, sizes, inputs, 3 warm-up runs, 7 timed runs, median and minimum, and a checksum; results with hardware and runtime in [benchmarks.md](benchmarks.md).
+- **Alternatives**: BenchmarkDotNet (statistically richer, allocation reports, but a large NuGet dependency, a separate process model and a protocol different from the Python side); `pytest-benchmark` (a dependency; the tests use `unittest`); `timeit` (fine, but the hand-written loop keeps the two programs line-by-line comparable).
+- **Consequences**: identical, transparent protocol in both languages, no dependency; less statistical rigour (no confidence interval on timings, no outlier analysis), mitigated by reporting medians and three program runs. The warm-up count was raised from 1 to 3 after measuring unstable C# medians with one warm-up.
+
+### ADR-022: Continuous integration workflow written but not pushed
+
+- **Status**: Accepted (to be revisited by the owner)
+- **Phase**: 5
+- **Context**: the roadmap's Phase 5 exit criteria include green CI. GitHub refuses pushes that create or change files under `.github/workflows/` unless the token has the `workflow` scope; the token available in the Phase 5 session has only `repo`, `read:org` and `gist`. The .NET SDK could be installed locally, so CI was not needed to build and test.
+- **Decision**: build and test locally (both test suites green, outputs recorded in the pull request), and document a ready-to-use workflow in [csharp/README.md](../csharp/README.md) for the owner to add with a token that has the `workflow` scope.
+- **Alternatives**: pushing the workflow anyway (the push would be rejected and block the branch); asking for a broader token (outside the session's control).
+- **Consequences**: the "CI is green" exit criterion stays open until the owner adds the workflow; everything else in Phase 5 is verified locally.

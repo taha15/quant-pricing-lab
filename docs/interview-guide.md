@@ -637,85 +637,140 @@ The planned names `rates/curve`, `rates/swaption_black`, `rates/hull_white` beca
 
 ## Phase 5: C# port and cross-validation
 
+How the C# solution fits in:
+
+```
+csharp/QuantPricing.slnx
+├── src/QuantPricing/                 class library, mirror of python/quant_pricing/
+├── tests/QuantPricing.Tests/         console test runner: unit tests + tests/shared/*.json
+└── benchmarks/QuantPricing.Benchmarks/  Stopwatch benchmarks, mirror of scripts/benchmark_python.py
+scripts/cross_validate.py             runs Python and C# on the shared cases, prints the comparison
+```
+
+Run from the repository root (.NET 10 SDK, see [csharp/README.md](../csharp/README.md)):
+`dotnet run --project csharp/tests/QuantPricing.Tests -c Release` (102 tests), `python3 scripts/cross_validate.py`, `dotnet run --project csharp/benchmarks/QuantPricing.Benchmarks -c Release`, `python3 scripts/benchmark_python.py`.
+
 ### Module C# port and shared test runner
 
 **1. 30-second pitch**
-> TODO (Phase 5).
+> The C# library `QuantPricing` is a line-by-line port of the Python package: Black-Scholes, Greeks, implied volatility, Monte Carlo with antithetic variates, the yield curve, Black swaptions and Hull-White with Jamshidian and its Monte Carlo check. Same functions, same conventions, same validation rules, PascalCase names. It has no NuGet dependency: the two things .NET lacks, the error function and a normal random generator, are written in the library with textbook methods. A console test runner checks 102 tests, including every case of the shared JSON files that the Python tests also read, and a script compares the two languages case by case: closed forms agree to 7e-15 at worst.
 
 **2. Purpose and place in the project**
-> TODO (Phase 5).
+> It answers the project's central claim: the same models in two languages, validated against the same independent references. It also shows the port is mechanical when the Python API was designed for it (positional market inputs, explicit settings, plain result records). Nothing in Python depends on it; `scripts/cross_validate.py` calls both sides. Inside the library the dependency graph is the same as in Python: `Greeks`, `ImpliedVol`, `MonteCarlo` build on `BlackScholes`; `Swaption` on `YieldCurve`; `HullWhite` on `YieldCurve`, `Swaption` (`BlackFormula`, schedule) and `MonteCarlo` (result type, statistics); everything uses `Validation`, `NormalDistribution` and `Numerics`.
 
 **3. Inputs, outputs and API**
-> TODO (Phase 5): how the Python API maps to C# (naming, types, exceptions).
+> Mapping (full table in [csharp/README.md](../csharp/README.md)): `price(...)` → `BlackScholes.Price(...)`; `delta`… → `Greeks.Delta`…; `implied_volatility` → `ImpliedVol.ImpliedVolatility` (same optional solver settings), `arbitrage_bounds` → `ImpliedVol.ArbitrageBounds` returning a named tuple `(Lower, Upper)`; `monte_carlo_price(..., *, num_paths, seed, antithetic=False)` → `MonteCarlo.MonteCarloPrice(..., numPaths, seed, antithetic = false)` returning a `MonteCarloResult` record; `YieldCurve.from_zero_rates` → `YieldCurve.FromZeroRates`, methods `DiscountFactor`, `ZeroRate`, `ForwardRate`, `InstantaneousForwardRate`; `swaption.annuity` etc. → `Swaption.Annuity`, `ForwardSwapRate`, `BlackFormula`, `BlackSwaptionPrice`; `hull_white.*` → `HullWhiteModel` class and `HullWhite.ZeroCouponBondPrice`, `ZeroCouponBondOptionPrice`, `JamshidianSwaptionPrice`, `MonteCarloSwaptionPrice`.
+> Conventions are unchanged: decimals, years, vega per unit of volatility, theta per year, rho per unit of rate, continuous zero rates, absolute Hull-White volatility.
+> Differences, all forced by the language: `"call"`/`"put"` and `"payer"`/`"receiver"` become the enums `OptionType` and `SwaptionType` (ADR-017); exceptions follow .NET (ADR-018): `ArgumentOutOfRangeException` where Python raises `ValueError` for a value outside its domain, `ArgumentException` for inconsistent inputs, `ArgumentNullException`, `ImpliedVolatilityException`, `ArithmeticException`; there is no `TypeError` because the compiler checks types; seeds are `int`; in `MonteCarloSwaptionPrice` the required `numPaths, seed` come before the optional `paymentsPerYear, notional` (C# optional parameters must be last; call sites name them).
 
 **4. Code structure and call flow**
-> TODO (Phase 5): projects, namespaces, JSON loader, dependencies and why.
+> `src/QuantPricing/`: one file per Python module (`BlackScholes.cs`, `Greeks.cs`, `ImpliedVol.cs`, `MonteCarlo.cs`, `Rates/YieldCurve.cs`, `Rates/Swaption.cs`, `Rates/HullWhite.cs`) plus four files for what Python gets from its standard library or its strings: `Validation.cs` (the `check_real_number` / `validate_*` helpers), `NormalDistribution.cs` (erf, erfc, N, φ, Z95), `Numerics.cs` (compensated sum for `math.fsum`, `Expm1` for `math.expm1`), `NormalGenerator.cs` (Box-Muller on `System.Random`), `OptionType.cs`. Static classes hold the pure functions; `YieldCurve` and `HullWhiteModel` are immutable classes validated in their constructor; results are `record`s. One namespace, `QuantPricing` (the `Rates/` folder only groups files, as Python's flat modules, ADR-012).
+> Call flows are the Python ones, e.g. `BlackScholes.Price` → `Validation.ValidateMarketInputs`, `ValidateVolatility` → `DiscountedSpot`/`DiscountedStrike` → `IsDeterministic` → `D1D2` → `NormalDistribution.Cdf`.
+> `tests/QuantPricing.Tests/`: `Program.cs` (entry point, two modes), `TestFramework.cs` (`TestRunner` and `Check` assertions, under 100 lines), `SharedCases.cs` (JSON → checks), `EquityTests.cs` and `RatesTests.cs` (unit tests). Dependencies: only the .NET base library, including `System.Text.Json` for the JSON files.
 
 **5. Algorithm**
-> TODO (Phase 5): loading shared JSON cases, running both implementations, comparing within tolerance.
+> Shared-case runner:
+> 1. Find `tests/shared/` by walking up from the test binary's folder.
+> 2. Parse each file with `JsonDocument`; for every case and every expected output build a `SharedCheck`: file, id, output, a closure that calls the C# function with the case's inputs (snake_case JSON names mapped to the C# parameters, `"call"` → `OptionType.Call`), the expected value and the tolerance.
+> 3. Each check is one test: run the closure, get (value, standard error), compute the allowed error (absolute; relative × |expected|; or k × standard error for Monte Carlo) and fail if |value − expected| exceeds it.
+> 4. The runner prints PASS/FAIL per test and a summary, and returns exit code 0 or 1.
+> Cross-validation (`scripts/cross_validate.py`): run the C# program with `--values` (it prints every check's C# value and standard error instead of testing), evaluate the same cases in Python, and print per case the reference, both values, |Py − C#| and the tolerance; Monte Carlo rows show both prices, both SEs and (Py − C#)/√(SE_py² + SE_cs²).
 
 **6. Design choices and rejected alternatives**
-> TODO (Phase 5): normal CDF implementation in .NET, random number generator, tolerance policy.
+> - **Own erf/erfc** (ADR-016): .NET has no `Math.Erf`. A positive-term power series for |x| < 2 and Laplace's continued fraction for x ≥ 2 (60 levels): no magic coefficient, and measured accuracy close to CPython's. N(x) is written 0.5·erfc(−x/√2), which keeps the relative accuracy in the left tail (Python's 0.5·(1 + erf) does not, an improvement noted in theory section 1). Rejected: MathNet.Numerics (a NuGet dependency for one function, and a black box), Cody's or Hart's rational approximations (accurate but tables of unexplainable coefficients), the Abramowitz-Stegun 7.1.26 formula (1.5e-7 error, far too coarse for 1e-11 test tolerances).
+> - **Box-Muller on `System.Random(seed)`** (ADR-020): the simplest exact normal sampler; each uniform pair gives two normals, the second is cached. Rejected: copying Python's Kinderman-Monahan algorithm (still different draws, since the uniform generators differ), Marsaglia polar (a rejection loop, nothing gained), Ziggurat (fast but tables), inverse CDF (needs an accurate inverse normal).
+> - **Compensated (Neumaier) summation** for `math.fsum`, and a Taylor series for `expm1` below 0.5.
+> - **Enums for option and swaption types** (ADR-017): a typo becomes a compile error; the JSON runner maps the strings.
+> - **Console test runner instead of xUnit** (ADR-019): `dotnet test` (vstest) could not connect to its test host process in the build environment; the runner has no dependency, is under 100 lines, prints readable output and fails with a non-zero exit code, so it works the same in CI. Same reasoning as ADR-007 (`unittest` over `pytest`). Rejected: xUnit/NUnit (restore worked, but the runner could not be executed here), xUnit v3 in-process runner (another framework to explain for no gain).
+> - **Ported line by line, no C# cleverness**: same helper names, same order of operations, no LINQ in hot loops except where it mirrors a Python generator expression; so a reviewer can read both side by side.
 
 **7. Error handling, validation and edge cases**
-> TODO (Phase 5): floating-point differences, CDF tails, non-matching random streams for Monte Carlo, malformed JSON cases.
+> - Validation is at the same places as in Python and with the same rules (spot, strike > 0; expiry ≥ 0; volatility ≥ 0; NaN and ±∞ rejected; kink of the Greeks; swap terms; curve pillars; Hull-White a > 0). Enum values outside the defined ones (possible through a cast) are rejected.
+> - Floating point: same IEEE doubles, but different `exp`/`log` implementations and summation orders, so last-bit differences are expected; measured worst case on the shared cases 7.1e-15 (Hull's call), most cases bit-identical.
+> - CDF tails: the relative error of erfc was measured ≤ 1.1e-15 on [2, 3] and ≤ 3e-14 on [3, 20] (it grows with x² through exp(−x²)), so N(x) keeps about 13 significant digits down to x ≈ −28; it underflows to 0 near x ≈ −38. For |x| < 2 the relative error of erfc is ≤ 1.7e-13 (cancellation in 1 − erf), the absolute error about 1e-16.
+> - Overflow: `Math.Exp` returns +∞ instead of raising, so `CouponBondValue` checks each term and returns +∞ before the compensated sum (which would turn ∞ into NaN).
+> - Monte Carlo streams differ between languages: never compare prices, only each side against the reference within its own 4 SE.
+> - Seeds: `System.Random` uses |seed|, so seeds 5 and −5 give the same stream (Python treats them as different); documented, harmless.
+> - Malformed JSON: a missing field throws `KeyNotFoundException` inside the test, which is reported as a FAIL with the case id; a file-format test also checks model names, unique ids and non-empty sources.
 
 **8. Tests and what they prove**
-> TODO (Phase 5): what agreement between two implementations proves, and what it does not (a shared conceptual error).
+> 102 tests: 58 from the shared files (39 Black-Scholes/Greek outputs, 5 Monte Carlo cases, 13 rates cases, plus one file-format test) and 44 unit tests per module: CPython reference values for erf/erfc/N and continuity at the switch point x = 2; put-call parity, bounds, monotonicity, deterministic limits; Greeks against central finite differences and call/put relations; implied-volatility round trips on a strike × volatility grid, poor initial guesses and the failure paths; Monte Carlo within 4 SE, reproducibility, SE ∝ 1/√N, antithetic SE reduction, moments of the Box-Muller draws; curve pillars, log-linear and flat-forward closed forms, immutability; swaption schedule, parity, ATM payer = receiver, Black-76 = Black-Scholes with r = q = 0; Hull-White fit to the curve, bond option parity, Jamshidian parity and x*, Jamshidian within 4 SE of the exact Monte Carlo on four swaptions; invalid inputs for every module. The harness itself was checked by corrupting one expected value: the test failed and the exit code was 1.
+> What agreement between Python and C# proves: the port is faithful (no transcription error) and the floating-point differences are at rounding level. What it does **not** prove: correctness of the model, since a conceptual error copied into both languages would agree perfectly. That is why every shared case is checked against an **independent** reference (textbook, closed form, independent integration), not against the other language.
 
 **9. Performance and complexity**
-> TODO (Phase 5).
+> Same algorithms, same complexity as Python. Measured (docs/benchmarks.md): C# is 8× faster on Black-Scholes pricing, 13× on Jamshidian swaptions and 14 to 17× on Monte Carlo. The 102 C# tests took 1.8 s and 4.4 s wall-clock in two measured runs, `dotnet run` start-up included.
 
 **10. Limitations and extensions**
-> TODO (Phase 5).
+> No CI yet: the workflow is written out in csharp/README.md but could not be pushed (the token used lacks the `workflow` scope, ADR-022). The test runner has no test filtering, parallelism or timing per test. Seeds are not portable (by design). The erf implementation favours clarity over speed (a series of up to ~30 terms); a production library would use a rational approximation. Extensions: run the cross-validation script in CI, add a C# examples project, publish the library as a NuGet package, vectorise the Monte Carlo loop with `System.Numerics.Vector<T>` if performance mattered.
 
 **11. Likely interview questions**
 
 - **Your Python and C# prices differ slightly. Why, and how do you decide whether that is acceptable?**
-  > TODO (Phase 5).
+  > Both use IEEE doubles, but not the same `exp`, `log` and erf code nor the same summation order, so the last bits can differ: measured at most 7e-15 on the shared cases. I accept it because each language independently passes the case's tolerance against an external reference, and the script also requires |Py − C#| ≤ 1e-12. For Monte Carlo the generators differ, so the prices differ by a few standard errors; I check each against the analytical price within 4 of its own SEs.
+- **How did you get the normal CDF in C# without a library?**
+  > erf by its power series with positive terms below 2, erfc by Laplace's continued fraction above, and N(x) = 0.5·erfc(−x/√2). I prototyped it in Python against `math.erf` before porting: errors around 1e-15.
+- **Why not xUnit?**
+  > I tried: NuGet restore worked, but `dotnet test` could not start its test host in my environment. A runner of under 100 lines with an exit code does the job, has no dependency, and I can explain all of it. Moving to xUnit later only changes the wrapper, not the tests' logic.
+- **How does the C# runner read the same cases as Python?**
+  > It walks up from its binary to find `tests/shared`, parses the JSON with `System.Text.Json`, and maps each case's function name and snake_case inputs to the C# method; each expected output becomes one named test.
+- **Why enums instead of strings?**
+  > Idiomatic C#: invalid values are compile errors. I still validate enums because a cast can create an undefined value.
+- **Why is the same seed not giving the same Monte Carlo price in both languages?**
+  > Different uniform generators (Mersenne Twister vs .NET's subtractive generator) and different normal algorithms. Making them match would mean reimplementing Python's generator in C#, for no gain in validation.
 
 **12. Trick question**
-> TODO (Phase 5).
+> *"Python and C# agree to 1e-15 on every case. So your pricer is correct?"* No. Agreement proves the port is faithful, not that the model is right: if I had a wrong sign in theta in Python, I would have copied it into C# and they would still agree. Correctness comes from the independent references in the JSON files (textbook values, closed forms, independent integration), checked separately in each language.
 
 ### Module benchmarks
 
 **1. 30-second pitch**
-> TODO (Phase 5).
+> Two small programs, one per language, time the same four workloads: 100 000 Black-Scholes prices, a 200 000-path Monte Carlo (plain and antithetic) and 1 000 Hull-White Jamshidian swaptions. Each workload runs 3 times untimed, then 7 timed times; median and minimum are reported, with a checksum to prove both sides did the same work. On this machine C# is 8 to 17 times faster; all figures are measured and recorded in docs/benchmarks.md with the hardware and runtime.
 
 **2. Purpose and place in the project**
-> TODO (Phase 5).
+> It answers the roadmap question "what does the C# port buy?" with measurements, and it gives a performance baseline before any optimisation. It calls only the public API of each library; nothing depends on it.
 
 **3. Inputs, outputs and API**
-> TODO (Phase 5): what is benchmarked and how results are reported.
+> No arguments. Output: a header with the runtime, OS and CPU count, then a Markdown table: workload, median (ms), min (ms), time per unit (µs per pricing or per path) and checksum.
 
 **4. Code structure and call flow**
-> TODO (Phase 5).
+> `csharp/benchmarks/QuantPricing.Benchmarks/Program.cs`: constants (sizes, repeats), one method per workload, and `Report(name, units, unitName, workload)` that warms up, times with `Stopwatch`, sorts the times and prints a row. `scripts/benchmark_python.py`: the same structure with `time.perf_counter`. Dependencies: the libraries themselves and the standard libraries only.
 
 **5. Algorithm**
-> TODO (Phase 5): benchmark protocol (warm-up, repetitions, hardware and settings recorded).
+> Protocol, identical in both languages:
+> 1. Fixed inputs; Black-Scholes strikes cycle over 50..149 so no call can be hoisted; results are summed into a checksum that is printed, so no call can be eliminated as dead code.
+> 2. Run the workload 3 times untimed (JIT tiers in .NET, caches in both).
+> 3. Run it 7 times, timing each run with a monotonic high-resolution clock.
+> 4. Report the median (robust to one disturbed run) and the minimum (closest to the undisturbed cost), plus the median per unit.
+> 5. Run each program three times and keep all runs; compare medians.
 
 **6. Design choices and rejected alternatives**
-> TODO (Phase 5): BenchmarkDotNet, `timeit` or `pytest-benchmark`, and why.
+> - **Stopwatch / perf_counter, not BenchmarkDotNet or pytest-benchmark** (ADR-021): the question is an order of magnitude between two languages, not nanosecond differences; BenchmarkDotNet is a heavy NuGet dependency with its own process model, and the same hand-written protocol on both sides is easier to explain and to make identical. `timeit` was not used so that both sides share the exact same loop structure.
+> - **3 warm-up runs, not 1**: with a single warm-up, the C# Jamshidian median was 27.5 ms in one program run and 16.2 ms in the next. The likely cause is .NET's tiered JIT, which first compiles methods quickly (tier 0) and recompiles hot ones with full optimisation (tier 1) after enough calls. With 3 warm-up runs, three program runs gave 16.0 to 16.8 ms.
+> - **Median and minimum**, not mean: the machine is a shared virtual machine; one descheduled run would move the mean but not the median.
 
 **7. Error handling, validation and edge cases**
-> TODO (Phase 5): measurement noise, JIT warm-up, comparing vectorised vs loop code fairly.
+> Measurement noise: three runs per language are recorded; C# medians varied by up to 12 % (Monte Carlo plain 14.6 to 16.4 ms), Python medians by up to 9 %. JIT warm-up: handled by the untimed runs. Fair comparison: same algorithm (no vectorised NumPy against a C# loop), same inputs, same sizes, checksums compared (identical for Black-Scholes and Jamshidian; Monte Carlo checksums differ because the random streams differ, which is expected). Debug builds: the C# program prints whether it is a Release build.
 
 **8. Tests and what they prove**
-> TODO (Phase 5).
+> Not applicable as unit tests: the benchmark checks itself through the checksums (both languages computed the same numbers) and the repeated runs (the figures are reproducible to about 10 %). It proves the relative speed of these implementations on this machine, not of the languages in general.
 
 **9. Performance and complexity**
 > Not applicable (this module measures performance; its results are reported in section 11, measured only).
 
 **10. Limitations and extensions**
-> TODO (Phase 5).
+> One machine (4-CPU virtual machine, shared), one runtime of each language, single-threaded code, no confidence intervals on the timings, no memory measurement. Extensions: BenchmarkDotNet for allocation and statistical reports, a NumPy-vectorised Monte Carlo as a third column, parallel paths, `Vector<T>` in C#.
 
 **11. Likely interview questions**
 
 - **What did the benchmarks show, and what explains the performance difference?**
-  > TODO (Phase 5): answer based on measured results only.
+  > Measured on a 4-CPU AMD EPYC virtual machine (median of three runs): Black-Scholes 0.28 µs per pricing in C# against 2.3 µs in CPython (8×), Monte Carlo 0.076 µs per path against 1.08 µs (14×), antithetic 17×, Jamshidian 16 µs against 213 µs (13×). The general reason: C# is JIT-compiled to machine code working on unboxed doubles, while CPython interprets bytecode and allocates a float object for each intermediate result. Why the ratio differs between workloads was not profiled; a plausible hypothesis is that the Black-Scholes loop spends a larger share of its time in work that costs about the same in both languages (the `exp`/`log` calls), whereas the Monte Carlo loop is dominated by interpreted arithmetic and random number generation.
+- **Why is antithetic faster than plain at the same number of paths?**
+  > It draws half as many normal numbers (one Z for two paths), and normal generation is a large part of the cost.
+- **Would NumPy close the gap?**
+  > For Monte Carlo, probably most of it, since vectorised NumPy runs compiled loops; I did not measure it, so I would not quote a figure. The lab deliberately keeps plain Python for explainability.
 
 **12. Trick question**
-> TODO (Phase 5).
+> *"C# is 15 times faster, so a bank should write everything in C#?"* The benchmark measures my plain-Python loops, not Python's best case: NumPy or a compiled extension would change the Monte Carlo figure, and the pricing library is rarely the bottleneck compared with data and calibration. The useful conclusion is narrower: for the same algorithm written as scalar loops, JIT-compiled C# is about an order of magnitude faster here.
 
 ---
 
