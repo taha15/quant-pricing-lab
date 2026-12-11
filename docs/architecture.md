@@ -1,6 +1,6 @@
 # Architecture
 
-> Status: Phase 2 modules (`black_scholes`, `greeks`, `implied_vol`), the Phase 3 module (`monte_carlo`) and the Phase 4 rates modules (`yield_curve`, `swaption`, `hull_white`) are implemented in Python, and Phase 5 ports all of them to C# (`csharp/`) with a shared-case test runner, a cross-validation script and benchmarks. This document is updated to match what is actually built.
+> Status (v1.0.0): complete. The Python package implements Phases 2 to 4 (`black_scholes`, `greeks`, `implied_vol`, `monte_carlo`, `yield_curve`, `swaption`, `hull_white`). Phase 5 ports all of them to C# (`csharp/`) and adds a shared-case test runner, a cross-validation script and benchmarks. Phase 6 changed documentation only (ADR-023). This document describes what is built; the decision log runs from ADR-001 to ADR-023.
 
 ## Design goals
 
@@ -40,7 +40,7 @@ For each module, this document should let the owner answer the structural part o
 
 The rates modules were planned as a `rates/` sub-package and delivered as flat modules (ADR-012).
 
-Dependency graph after Phase 4 (standard library only):
+Dependency graph (final; standard library only):
 
 ```
 module            depends on (what it uses)
@@ -361,3 +361,12 @@ Entries are never deleted. When a decision is reversed, the old entry is marked 
 - **Decision**: build and test locally (both test suites green, outputs recorded in the pull request), and document a ready-to-use workflow in [csharp/README.md](../csharp/README.md) for the owner to add with a token that has the `workflow` scope.
 - **Alternatives**: pushing the workflow anyway (the push would be rejected and block the branch); asking for a broader token (outside the session's control).
 - **Consequences**: the "CI is green" exit criterion stays open until the owner adds the workflow; everything else in Phase 5 is verified locally.
+
+### ADR-023: Phase 6 is documentation-only; version 1.0.0
+
+- **Status**: Accepted
+- **Phase**: 6
+- **Context**: Phases 2 to 5 deliver the code, the tests and the cross-validation. Phase 6 is the final documentation and the oral validation material. The working rules allow pricing changes only to fix inconsistencies. A final review found inconsistencies in the documentation (run commands pointing to an old folder name, "planned" wording for delivered work, one misquoted figure) but none in the pricing code or the tests.
+- **Decision**: change no pricing code in Phase 6. Fix the documentation inconsistencies, complete the interview guide, add a single oral validation guide (`docs/oral-validation.md`) and a changelog, and set the version to 1.0.0 in both languages (`__version__` and `<Version>`). Re-run every test, example and script, and take the README's figures from those runs.
+- **Alternatives**: start the deferred Bermudan swaption (ADR-015) to "finish" the rates scope (rejected: a new module with its own convergence study, and it would arrive without time for the owner to learn it, against the explainability rule); refactor for style before 1.0.0 (rejected: risk without a measured benefit, and every line is already documented as it is); spread the oral validation material over the interview guide only (rejected: the owner needs one document to run the final exam in one sitting, with figures and pass criteria in one place).
+- **Consequences**: v1.0.0 is the same code as v0.5.0, so every figure measured in Phases 2 to 5 still holds and was re-checked. The two items still open (oral validation, CI workflow) belong to the owner and are listed in the roadmap. `CLAUDE.md` still names `pytest` and xUnit/NUnit; the reasons for `unittest` and the console runner are in ADR-007 and ADR-019, and the owner decides whether to update that file.

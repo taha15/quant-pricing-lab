@@ -4,7 +4,9 @@ Material I need to explain any part of this project out loud, organised **module
 The goal is to explain the **whole module**: what it is for, its API, how the code is organised, the algorithm when there is one, the design choices, error handling, tests and limits. The algorithm is one section among others, not the centre of the explanation.
 Each module is filled in during the phase that implements it. Spoken answers should be short (30 to 90 seconds), precise, and linked to the code.
 
-Rule: a TODO stays a TODO until the code exists. No answer is written ahead of the implementation, and no numerical result is quoted unless it was measured or comes from a cited reference.
+Status (v1.0.0): complete for every phase, with no TODO left. Each module has a 30-second pitch and a 2-minute walkthrough, and each phase has a list of pitfalls. The one-session final exam built on this guide is [oral-validation.md](oral-validation.md).
+
+Rule: no numerical result is quoted unless it was measured or comes from a cited reference.
 
 ---
 
@@ -15,6 +17,7 @@ Every module section below follows this structure. Sections that do not apply ar
 | # | Section | What it must contain |
 |---|---------|----------------------|
 | 1 | **30-second pitch** | What the module does and why it exists, in three or four spoken sentences. |
+| 1b | **2-minute walkthrough** | The whole module in eight beats, in the order of the oral test: purpose, API, structure, algorithm, choices, errors, tests, limits. |
 | 2 | **Purpose and place in the project** | The problem solved, who calls the module, which modules it depends on and which depend on it. |
 | 3 | **Inputs, outputs and API** | Public functions and signatures, types, return values; conventions (units, signs, call/put flag, Greek scaling, day counts). |
 | 4 | **Code structure and call flow** | Files and their responsibilities, the call flow from the public function to the helpers, external dependencies and why each one exists. |
@@ -31,49 +34,65 @@ Every module section below follows this structure. Sections that do not apply ar
 
 ## Phase 1: Project scoping
 
-No pricing code in this phase. The "module" is the project design itself.
+No pricing code in this phase. The "module" is the project design itself: the layout, the rules and the validation strategy that every later phase follows.
 
 **1. 30-second pitch**
-> TODO (Phase 1/6): why a phased pricing lab, in two languages, with shared test cases.
+> Quant Pricing Lab is a pricing library built in phases, first in Python and then ported to C# with the same API. Its central idea is that no number is trusted because the code produced it. Every expected value comes from an independent reference: a textbook, a closed form or an independent integration. It is stored once in shared JSON files that both languages test against. Each phase delivers its code, its tests and its explanation together.
+
+**1b. 2-minute walkthrough**
+> *Purpose.* I wanted a portfolio project that shows the work of an IT quant: implementing models correctly, validating them, and porting them to a production language. Python is the research side and C# the production side.
+> *Layout.* `python/quant_pricing` is the reference implementation, `csharp/` the port, `tests/shared` the JSON cases that both read, `docs/` the theory, the architecture with its decision log, and the interview material. `examples/` and `scripts/` hold runnable demonstrations, the cross-validation and the benchmarks.
+> *API principles.* Pure functions on plain numbers, in the same argument order everywhere (spot, strike, rate, dividend yield, volatility, expiry, type), decimals and years, no hidden state, explicit seeds. This is what makes a port to C# mechanical.
+> *Validation.* Three layers: independent references, invariants such as put-call parity, and convergence checks such as Monte Carlo against the closed form. Then the two languages are compared against each other, which catches porting bugs but not model errors.
+> *Process.* Six phases, one at a time, each with exit criteria and an oral criterion: I must explain every module in 2 minutes without notes. Structural choices go in a decision log with the rejected alternatives.
+> *Limits.* It is a learning library, not a production system: no market data, no calibration, no smile, single-curve rates.
 
 **2. Purpose and place in the project**
-> TODO (Phase 1/6).
+> Phase 1 fixes the rules that all other phases follow: the repository layout, the API conventions, the validation strategy (ADR-001, ADR-002) and the working rules in `CLAUDE.md` (explainability first, tests mandatory, numbers from references only, no secrets).
 
 **3. Inputs, outputs and API**
-> TODO (Phase 1/6): the API principles (pure, stateless functions, same API in Python and C#, units and conventions). See [architecture.md](architecture.md).
+> API principles, applied from Phase 2 onwards: pure, stateless functions; the same positional order of market inputs in every pricer; rates, dividend yields and volatilities as decimals, time in years; flags as `"call"`/`"put"` and `"payer"`/`"receiver"` (enums in C#); randomness only through an explicit seed; results as plain floats, or as immutable records when there is an error estimate to report. The same API exists in Python and in C#, with names adapted to each language. See [architecture.md](architecture.md).
 
 **4. Code structure and call flow**
-> TODO (Phase 1/6): repository layout (`python/`, `csharp/`, `tests/shared/`, `docs/`) and the role of each folder.
+> `python/` (package and `unittest` suites), `csharp/` (library, console test runner, benchmarks), `tests/shared/` (one JSON file per model family: inputs, expected outputs, tolerance, cited source), `scripts/` (cross-validation, Python benchmark), `examples/`, `docs/` (roadmap, theory, architecture with the decision log, benchmarks, interview guide, oral validation). Each folder has one responsibility; the only link between the two languages is the shared JSON files and the cross-validation script.
 
 **5. Algorithm**
-> Not applicable (no code). Replaced by: the validation workflow, from reference value to shared JSON case to Python and C# tests.
+> Not applicable (no pricing code). In its place, the validation workflow: (1) take a reference value from a cited source, or derive it in closed form outside the code; (2) write it once in `tests/shared/*.json` with its tolerance and source; (3) the Python suite checks it; (4) the C# suite checks the same file; (5) `scripts/cross_validate.py` compares Python and C# case by case.
 
 **6. Design choices and rejected alternatives**
-> TODO (Phase 1/6): two languages vs one; shared JSON test cases vs separate test suites; phased delivery. See the decision log in [architecture.md](architecture.md).
+> - **Two languages, same API** (ADR-001) rather than one language (shows only one stack) or two independent designs (no cross-validation possible).
+> - **Shared JSON cases with cited sources** (ADR-002) rather than separate hard-coded tests per language (they drift apart) or comparing Python with C# only (an error present in both would go unnoticed).
+> - **Phased delivery** with exit criteria rather than one big build: each phase is small enough to test, document and explain before the next one starts.
+> - **Standard library only**: nothing to install, and no core algorithm hidden in a dependency.
 
 **7. Error handling, validation and edge cases**
-> TODO (Phase 1/6): the planned policy (validation at the API boundary).
+> The policy set here and applied everywhere: validate at the public API boundary, fail loudly with explicit messages, never return NaN silently (ADR-006; C# equivalent ADR-018). Edge cases (expiry 0, volatility 0, deep ITM/OTM, degenerate curves) are documented per model in [theory.md](theory.md).
 
 **8. Tests and what they prove**
-> TODO (Phase 1/6): what the validation strategy can and cannot prove.
+> The strategy can prove that each implementation matches independent references within stated tolerances, that model-free invariants hold, that the Monte Carlo estimators converge to the closed forms, and that the two languages agree. It cannot prove that a model fits real markets, accuracy outside the tested domain, or that the references themselves are free of error (which is why there are several kinds of reference for the same quantity).
 
 **9. Performance and complexity**
-> Not applicable (no code).
+> Not applicable (no code). Performance is measured once, in Phase 5, with a documented protocol.
 
 **10. Limitations and extensions**
-> TODO (Phase 1/6).
+> The process relies on the owner's oral validation, which no test can automate. No CI is active yet (ADR-022). A production project would add CI, coverage, packaging and real market data.
 
 **11. Likely interview questions**
 
 - **Why did you build the same pricing library in both Python and C#?**
-  > TODO (Phase 1/6): answer to be written.
+  > Python is where quants prototype, C# is common in production pricing systems. Doing both shows I can move a model from one to the other. The port is also an independent check of the Python code: two implementations that read the same reference cases and agree to 1e-14 rule out transcription errors.
 - **How do you make sure your prices are correct?**
-  > TODO (Phase 1/6): answer to be written (reference values, invariants, shared JSON tests, cross-validation).
+  > I compare them with values I did not produce: textbook examples, closed forms evaluated by hand, and an independent numerical integration for Hull-White. I check invariants such as parity and no-arbitrage bounds, and convergence, for example Monte Carlo within 4 standard errors of Black-Scholes. Then I compare Python and C#. Agreement between the languages alone would prove nothing about correctness.
 - **How is the repository organised, and why that way?**
-  > TODO (Phase 1/6).
+  > One folder per language, one shared folder of JSON cases that both read, scripts for the cross-language checks, and docs. The languages never import each other. They only meet through the JSON files and the comparison script, so each one can be tested on its own.
 
 **12. Trick question**
-> TODO (Phase 1/6).
+> *"If both implementations pass the same JSON cases, why also compare them with each other?"* The JSON tolerances are set by the references. Hull's 2.07, for example, only allows a tolerance of 0.005. Two ports could both pass at that tolerance and still differ by 1e-3, which would reveal a porting bug. The direct comparison checks agreement at rounding level (≤ 1e-12), which is much tighter than the references allow.
+
+### Pitfalls (Phase 1)
+- Saying "the C# results match Python, so they are right". Agreement shows the port is faithful, not that the model is correct.
+- Not knowing where a reference value comes from. Every shared case has a `source` field: know the three kinds (textbook, closed form, independent integration).
+- Presenting the project as production-ready. It is a validated learning library; know its limits (no market data, no calibration, single curve).
 
 ---
 
@@ -90,15 +109,25 @@ black_scholes.py   validation, norm_cdf / norm_pdf, d1_d2, discounting, price()
 ```
 
 Tests: `python/tests/` (`unittest`, standard library only), plus the shared cases in `tests/shared/black_scholes_cases.json`. Run from the repository root:
-`PYTHONPATH=quant-pricing-lab/python python3 -m unittest discover -s quant-pricing-lab/python/tests`
+`PYTHONPATH=python python3 -m unittest discover -s python/tests`
 
 ### Module `black_scholes`
 
 **1. 30-second pitch**
 > `black_scholes.py` prices a European call or put under Black-Scholes with a continuous dividend yield. It is one pure function, `price`, plus the shared building blocks that the Greeks and the implied-volatility solver reuse: input validation, the normal CDF built on `math.erf`, d1/d2 and the discount factors. It handles the degenerate cases explicitly (expiry 0, volatility 0) and is tested against textbook values, put-call parity and no-arbitrage bounds.
 
+**1b. 2-minute walkthrough**
+> *Purpose.* The foundation of the library: the European call/put price under Black-Scholes-Merton with a continuous dividend yield. The Greeks, the implied-volatility solver and the Monte Carlo tests all build on it.
+> *API.* `price(spot, strike, rate, dividend_yield, volatility, expiry, option_type) -> float`: decimals, years, `"call"`/`"put"`. That argument order is reused everywhere in the package.
+> *Structure.* One file in three blocks: validation helpers, building blocks (`norm_cdf` via `math.erf`, `norm_pdf`, `d1_d2`, discounted spot and strike, `is_deterministic`), then `price`. The other modules import the helpers, so every function uses the same d1, d2 and CDF.
+> *Algorithm.* Validate, discount the spot and the strike. If σ√T = 0, return the discounted deterministic payoff. Otherwise compute d1 and d2 and combine with N.
+> *Choices.* The CDF uses `math.erf`: one line, no SciPy. The functions are scalar and pure rather than vectorised. The type flag is an explicit string. The degenerate case has its own branch instead of relying on a division by zero.
+> *Errors.* `TypeError` for a non-number (including `bool`). `ValueError` for NaN/∞, S or K ≤ 0, σ or T < 0, or an unknown type. Negative rates are allowed. Expiry 0 gives the intrinsic value.
+> *Tests.* An independent hand evaluation (10.45058357 / 5.573526022), Hull's examples, put-call parity on a grid, the bounds, monotonicity in σ, the limits σ → 0 and T → 0, and invalid inputs. Shared JSON cases are checked in both languages.
+> *Limits.* Constant volatility, so no smile. Continuous dividends only, European exercise only. The left tail loses relative precision with `erf`.
+
 **2. Purpose and place in the project**
-> It is the foundation of the library. `greeks.py` imports its helpers so that prices and sensitivities use exactly the same d1, d2 and CDF; `implied_vol.py` calls `price` inside its solver; Phase 3 Monte Carlo will be validated against it; the C# port will mirror it.
+> It is the foundation of the library. `greeks.py` imports its helpers so that prices and sensitivities use exactly the same d1, d2 and CDF; `implied_vol.py` calls `price` inside its solver; the Phase 3 Monte Carlo is validated against it; the C# port (`BlackScholes.cs`) mirrors it.
 
 **3. Inputs, outputs and API**
 > `price(spot, strike, rate, dividend_yield, volatility, expiry, option_type) -> float`.
@@ -135,7 +164,7 @@ Tests: `python/tests/` (`unittest`, standard library only), plus the shared case
 > They do **not** prove the model is right for markets, nor accuracy beyond the tested grid (very deep tails, extreme rates).
 
 **9. Performance and complexity**
-> O(1) per call: one `log`, two `exp`, one `sqrt`, two `erf`. No measurement has been made in this phase; benchmarks are planned for Phase 5.
+> O(1) per call: one `log`, two `exp`, one `sqrt`, two `erf`. Measured in Phase 5 ([benchmarks.md](benchmarks.md)): about 2.3 µs per price in CPython and 0.28 µs in C#.
 
 **10. Limitations and extensions**
 > Constant volatility (no smile), flat rates, continuous dividends only, European exercise only, scalar Python. Extensions: `erfc`-based CDF for the tail, vectorised NumPy version, discrete dividends, Black-76 on forwards, an `OptionType` enum.
@@ -164,6 +193,16 @@ Tests: `python/tests/` (`unittest`, standard library only), plus the shared case
 
 **1. 30-second pitch**
 > `greeks.py` gives the five first-order Black-Scholes sensitivities, delta, gamma, vega, theta and rho, in closed form. Each is a pure function with exactly the same signature as `price`, reusing the pricer's helpers so that sensitivities and prices are always consistent. Conventions are raw derivatives (vega per unit of vol, theta per year, rho per unit of rate), and the analytical formulas are checked against finite differences of the price.
+
+**1b. 2-minute walkthrough**
+> *Purpose.* The five first-order sensitivities used for hedging, and the exact vega that the implied-volatility solver needs.
+> *API.* `delta/gamma/vega/theta/rho` with exactly the signature of `price`. They return raw derivatives: vega per unit of volatility, theta = ∂V/∂t per year, rho per unit of rate. Display scaling (÷100, ÷365) is the caller's job.
+> *Structure.* One public function per Greek, plus `_validate` and `_deterministic_in_the_money`. Each function reuses `d1_d2`, `norm_cdf` and `norm_pdf` from `black_scholes`.
+> *Algorithm.* Validate. In the deterministic case, return the derivative of the linear payoff, or raise at the kink. Otherwise apply the closed form.
+> *Choices.* Closed forms rather than finite differences (finite differences are only used in the tests) or automatic differentiation. One function per Greek, so the API maps 1:1 to the JSON cases and to C#. At the kink the function raises rather than returning a convention such as delta = 0.5.
+> *Errors.* Same validation as `price`. `ValueError` at the kink, where the derivative does not exist. Gamma and theta grow large near expiry at the money but stay finite.
+> *Tests.* Hand-evaluated references, central finite differences of `price` on a grid of calls and puts (relative tolerance 1e-5), call/put relations (Δ_call − Δ_put = e^{−qT}, equal gamma and vega), and the deterministic case. Finite differences would not catch an error that is in `price` itself; the reference values cover that case.
+> *Limits.* No second-order cross Greeks (vanna, volga). d1 and d2 are recomputed for each Greek. No smile-consistent delta.
 
 **2. Purpose and place in the project**
 > Hedging quantities for the user, and the exact derivative ∂V/∂σ needed by the Newton solver in `implied_vol.py`. Depends only on `black_scholes.py`.
@@ -221,8 +260,18 @@ Tests: `python/tests/` (`unittest`, standard library only), plus the shared case
 **1. 30-second pitch**
 > `implied_vol.py` inverts the Black-Scholes price: given a market price, it finds the volatility that reproduces it. It first checks that the price is inside the no-arbitrage bounds, then builds a bracket around the root and runs Newton-Raphson with the analytical vega, falling back to bisection whenever a Newton step would leave the bracket. It either returns a volatility accurate to 1e-10 or raises an explicit error.
 
+**1b. 2-minute walkthrough**
+> *Purpose.* Turns a market price into the market's quoting unit, the implied volatility, by inverting `price`.
+> *API.* `implied_volatility(market_price, spot, strike, rate, dividend_yield, expiry, option_type, initial_guess=0.2, volatility_tolerance=1e-10, max_iterations=100) -> float`. Also `arbitrage_bounds(...)` and the exception `ImpliedVolatilityError`.
+> *Structure.* Validation, the expiry check, the bounds, `_find_bracket`, then the main loop, which calls `price` and `vega`. Named constants hold the defaults.
+> *Algorithm.* Reject prices at or outside the no-arbitrage bounds. Bracket the root as [0, high], doubling high from 1 up to 1000. Run Newton steps with the analytical vega inside the bracket; whenever a step leaves the bracket, or vega is 0, take a bisection step instead. Stop when a step moves σ by at most 1e-10.
+> *Choices.* A safeguarded Newton (like *Numerical Recipes*' `rtsafe`): quadratic convergence near the root and guaranteed progress elsewhere. Rejected: pure Newton, pure bisection, Brent, SciPy, Jäckel. The stopping rule is on the volatility step, not the price error, because a price tolerance depends on the price's scale.
+> *Errors.* `ValueError` for expiry 0 and out-of-bounds prices (the message names the bound). `ImpliedVolatilityError` for non-convergence or a volatility above the search limit. It never returns a silently wrong number.
+> *Tests.* Round trips σ → price → σ on 11 cases to 1e-8, starts from poor initial guesses (1e-4, 3, 50), the textbook prices giving back 20 %, the bounds, and forced failure paths.
+> *Limits.* One option at a time. Very deep OTM prices are limited by the CDF tail. Only the volatility is returned, with no diagnostics.
+
 **2. Purpose and place in the project**
-> Converts option prices to the market's quoting unit, volatility. Uses `price` from `black_scholes.py` and `vega` from `greeks.py`; nothing depends on it yet (later: smile construction, calibration).
+> Converts option prices to the market's quoting unit, volatility. Uses `price` from `black_scholes.py` and `vega` from `greeks.py`; no other pricing module depends on it (natural future users: smile construction, calibration). Ported as `ImpliedVol.cs`.
 
 **3. Inputs, outputs and API**
 > `implied_volatility(market_price, spot, strike, rate, dividend_yield, expiry, option_type, initial_guess=0.2, volatility_tolerance=1e-10, max_iterations=100) -> float`: same market inputs as `price`, without the volatility, plus solver settings. Returns σ as a decimal.
@@ -277,6 +326,14 @@ Tests: `python/tests/` (`unittest`, standard library only), plus the shared case
 **12. Trick question**
 > *"A call trades below S e^{−qT} − K e^{−rT}. What implied volatility do you return?"* None: the price is below the no-arbitrage lower bound (buy the call, short the forward, lock in a profit), so no volatility can produce it. The function raises `ValueError` naming the bound.
 
+### Pitfalls (Phase 2)
+- Confusing N(d2) (the risk-neutral probability of exercise) with delta (e^{−qT}N(d1)).
+- Quoting vega "per 1 %" or theta "per day": the library returns raw derivatives (vega per unit of volatility, theta per year). Know how to rescale.
+- Saying that gamma or vega differ between a call and a put: they are equal, by parity.
+- Claiming Newton always converges: it can diverge when vega is small, which is why it runs inside a bracket with a bisection fallback.
+- Forgetting the no-arbitrage bounds check: outside the bounds there is no implied volatility at all.
+- Saying the `erf` CDF is "exact everywhere": it loses relative precision below about −8 (the C# port uses `erfc`).
+
 ---
 
 ## Phase 3: Monte Carlo
@@ -291,7 +348,7 @@ black_scholes.py   validation, is_deterministic, price()
                                      shortcut, and price() as the reference
 ```
 
-Tests: `python/tests/test_monte_carlo.py` and `python/tests/test_shared_monte_carlo_cases.py` (shared cases in `tests/shared/monte_carlo_cases.json`). Example: `examples/monte_carlo_example.py`. Run from the `quant-pricing-lab` folder:
+Tests: `python/tests/test_monte_carlo.py` and `python/tests/test_shared_monte_carlo_cases.py` (shared cases in `tests/shared/monte_carlo_cases.json`). Example: `examples/monte_carlo_example.py`. Run from the repository root:
 `PYTHONPATH=python python3 -m unittest discover -s python/tests`
 
 ### Module `monte_carlo`
@@ -299,8 +356,18 @@ Tests: `python/tests/test_monte_carlo.py` and `python/tests/test_shared_monte_ca
 **1. 30-second pitch**
 > `monte_carlo.py` prices a European call or put by simulation under the same model as Black-Scholes. It samples the terminal spot directly from the exact solution of the GBM, one normal draw per path, averages the discounted payoffs, and returns not just a price but a `MonteCarloResult` with the standard error, a 95 % confidence interval and the path counts. Antithetic variates are an option, the seed is mandatory so every run is reproducible, and the tests check that the price is within 4 standard errors of the closed form and that the error falls like 1/√N.
 
+**1b. 2-minute walkthrough**
+> *Purpose.* Introduces simulation on a problem with a known answer, so the method itself is validated against Black-Scholes. Its result type and statistics are reused by the Hull-White Monte Carlo.
+> *API.* `monte_carlo_price(market inputs, *, num_paths, seed, antithetic=False) -> MonteCarloResult`, with price, standard error, 95 % interval and path counts. The settings are keyword-only and the seed is mandatory. `convergence_study` returns one row per path count.
+> *Structure.* Constants and frozen dataclasses, validation of the settings, then the building blocks (`payoff`, `simulate_samples`, `mean_and_standard_error`), then the public functions.
+> *Algorithm.* Validate. In the deterministic case, return the closed form with SE 0. Create a private `random.Random(seed)`. For each sample, draw Z and set S_T = S·exp((r − q − σ²/2)T + σ√T Z); with antithetics, average the payoffs at Z and −Z. Compute the mean and the two-pass variance with `fsum`, discount, and build the interval as ±1.96 SE.
+> *Choices.* Exact one-step simulation rather than Euler (no bias). A dataclass result, because a price without its error cannot be interpreted. A mandatory seed with a private generator. `num_paths` counts payoff evaluations, so plain and antithetic runs at the same N have the same cost.
+> *Errors.* Same market validation as `price`. `TypeError` and `ValueError` on the settings (N ≥ 2; N even and ≥ 4 with antithetics). The antithetic SE is computed on the pair averages. Deep OTM can give price = SE = 0, which is documented.
+> *Tests.* |MC − BS| ≤ 4 SE on 7 cases × 2 modes; SE ∝ 1/√N; variance ratio about 0.50; reproducibility; the global random state untouched; edge cases. They do not prove the generator's quality or accuracy for rare events.
+> *Limits.* Path-independent payoffs only, slow scalar Python. Extensions: control variates, QMC, importance sampling.
+
 **2. Purpose and place in the project**
-> It introduces the simulation method on a problem whose answer is known, so the method itself can be validated: Black-Scholes is the reference. It depends on `black_scholes.py` only (validation helpers, `is_deterministic`, and `price` for the deterministic case and as the convergence reference). Its result type, statistics and settings validation are reused by the Hull-White Monte Carlo of Phase 4 (`hull_white.monte_carlo_swaption_price`); the engine is the starting point for path-dependent products, and it will be ported to C# in Phase 5.
+> It introduces the simulation method on a problem whose answer is known, so the method itself can be validated: Black-Scholes is the reference. It depends on `black_scholes.py` only (validation helpers, `is_deterministic`, and `price` for the deterministic case and as the convergence reference). Its result type, statistics and settings validation are reused by the Hull-White Monte Carlo of Phase 4 (`hull_white.monte_carlo_swaption_price`); the engine is the starting point for path-dependent products, and it is ported to C# as `MonteCarlo.cs`.
 
 **3. Inputs, outputs and API**
 > `monte_carlo_price(spot, strike, rate, dividend_yield, volatility, expiry, option_type, *, num_paths, seed, antithetic=False) -> MonteCarloResult`.
@@ -330,7 +397,7 @@ Tests: `python/tests/test_monte_carlo.py` and `python/tests/test_shared_monte_ca
 > - **`normalvariate` rather than `gauss`** (which caches the second Box-Muller draw) or a hand-written Box-Muller.
 > - **Antithetic variates as an option, not control variates or quasi-Monte Carlo**: two lines of code, no parameter to estimate, and the standard error stays valid as long as it is computed on pair averages. Control variates and QMC are documented extensions (theory section 4).
 > - **`num_paths` counts payoff evaluations in both modes**, so "plain vs antithetic at the same N" is a fair, same-cost comparison.
-> - **Scalar loop and a list of samples** rather than NumPy: no dependency, every step readable; speed is a Phase 5 topic.
+> - **Scalar loop and a list of samples** rather than NumPy: no dependency, every step readable; speed is measured in Phase 5 ([benchmarks.md](benchmarks.md)).
 > - **Deterministic shortcut through `black_scholes.price`** rather than simulating constant paths: exact, consistent with `price` to the last bit, and no random draws wasted.
 
 **7. Error handling, validation and edge cases**
@@ -386,6 +453,14 @@ Tests: `python/tests/test_monte_carlo.py` and `python/tests/test_shared_monte_ca
 **12. Trick question**
 > *"Your 95 % interval did not contain the Black-Scholes price at 1 000 and 4 000 paths. Is the code wrong?"* No: a 95 % interval misses the true value in about one run out of twenty by construction, and in the convergence table the rows share their first draws, so one unlucky start shows on several rows. Measured: the error is about 2 SE at N = 1 000 and 4 000, then 0.12 SE at 256 000. A bug would show as an error that stays many SE away as N grows (e.g. a missing Itô term gives a fixed bias).
 
+### Pitfalls (Phase 3)
+- Computing the antithetic standard error on the N correlated payoffs instead of the N/2 pair averages (this understates the error).
+- Forgetting the Itô correction −σ²/2 (every price is biased upwards).
+- Reading a 95 % interval miss as a bug: it happens once in twenty runs by construction.
+- Claiming antithetics always help: not for payoffs that are symmetric in Z.
+- Saying Euler is "needed": the GBM has an exact solution, and the payoff is path-independent.
+- Comparing Python and C# Monte Carlo prices directly: the generators differ, so only statistical agreement is meaningful.
+
 ---
 
 ## Phase 4: Interest rates
@@ -410,6 +485,16 @@ The planned names `rates/curve`, `rates/swaption_black`, `rates/hull_white` beca
 
 **1. 30-second pitch**
 > `yield_curve.py` turns a handful of pillar discount factors, or zero rates, into a function of time: discount factor, zero rate, forward rate at any date. It is an immutable `YieldCurve` object, validated once at construction, that interpolates linearly in the log of the discount factor, which means the instantaneous forward rate is constant between pillars, and extrapolates with a flat forward. Every rates function in the lab takes it as input.
+
+**1b. 2-minute walkthrough**
+> *Purpose.* Gives discount factors at any date to the swaption pricer and to Hull-White. It is the only market input of the rates modules.
+> *API.* `YieldCurve(tenors, discount_factors)` or `YieldCurve.from_zero_rates(...)` (continuous compounding). Methods: `discount_factor`, `zero_rate`, `forward_rate` (simple compounding) and `instantaneous_forward_rate`, all with t in years.
+> *Structure.* Validation helpers and an immutable class. It stores the times and ln DF as tuples with the pillar (0, 1) prepended. Private helpers `_segment` (`bisect_right`), `_segment_forward` and `_log_discount_factor` serve every public method.
+> *Algorithm.* Find the segment, compute its constant forward f_i, and set ln DF(t) = ln DF_i − f_i (t − t_i). The same line extrapolates after the last pillar with a flat forward.
+> *Choices.* Log-linear on DF: positive DFs, local, readable forwards. Rejected: linear on zero rates (sawtooth forwards), linear on DF, splines, monotone convex. A class rather than functions on lists, so the pillars are validated once. No bootstrapping.
+> *Errors.* `TypeError` and `ValueError` at construction: lengths, increasing tenors, DF > 0, finite values. Queries require t ≥ 0. `zero_rate(0)` returns its limit. Negative rates are allowed.
+> *Tests.* Pillars returned exactly; interpolation equal to DF_i^{1−w} DF_{i+1}^w; constant forwards per segment; flat-forward extrapolation; a single pillar gives a flat curve; invalid inputs; shared cases checked against closed forms.
+> *Limits.* Single curve, no day counts, forwards discontinuous at pillars, no bucketed risk.
 
 **2. Purpose and place in the project**
 > Swaptions need discount factors at every payment date, and Hull-White needs today's curve P(0, T) to fit. Both call `curve.discount_factor(t)`. It depends only on `black_scholes.check_real_number` (shared validation) and the standard library. It does not build the curve from market instruments (no bootstrapping): the pillars are inputs, and "the curve reprices its inputs" means the pillar values come back exactly.
@@ -478,6 +563,16 @@ The planned names `rates/curve`, `rates/swaption_black`, `rates/hull_white` beca
 **1. 30-second pitch**
 > `swaption.py` prices a European payer or receiver swaption with Black's formula on the forward swap rate. It builds the fixed-leg schedule, computes the annuity (the sum of discounted accrual fractions), the forward swap rate (floating leg value over annuity), and applies Black-76: a payer is a call on the swap rate, a receiver a put, both multiplied by the annuity. It is checked against Hull's textbook example and payer-receiver parity.
 
+**1b. 2-minute walkthrough**
+> *Purpose.* The market-standard pricer for European swaptions. It also provides the swap building blocks (schedule, accruals, annuity, Black-76) that Hull-White reuses.
+> *API.* `black_swaption_price(curve, expiry, swap_tenor, strike, volatility, swaption_type, payments_per_year=1, notional=1.0)`. The volatility is lognormal and the type is `"payer"` or `"receiver"`. The building blocks are public: `fixed_leg_schedule`, `annuity`, `forward_swap_rate`, `black_formula`.
+> *Structure.* Constants, then validation, then the swap building blocks, then Black. The flow is: validate, compute the annuity (schedule, accruals, discount factors, `fsum`), compute the forward swap rate, apply `black_formula` (a call for a payer, a put for a receiver), and multiply by the annuity and the notional.
+> *Algorithm.* A = Σ τ_i DF(T_i). S = (DF(T_0) − DF(T_n)) / A. The payer is A[S N(d1) − K N(d2)].
+> *Choices.* Black under the annuity measure, which is the market convention: S is a martingale when A is the numeraire. `black_formula` on a forward is separate from Black-Scholes. Equal periods only. Rejected for now: Bachelier, shifted lognormal, SABR.
+> *Errors.* S ≤ 0 or K ≤ 0 raise `ValueError` (the lognormal model is undefined there; tested with a negative-rate curve). A fractional number of periods is rejected (tolerance 1e-9). σ = 0 gives the intrinsic value.
+> *Tests.* Hull's example (6.0909 %, 2.0710 vs 2.07); the forward swap rate on a flat curve against its closed form; payer − receiver = A(S − K); the limits; Black-76 equal to Black-Scholes on a forward; invalid inputs.
+> *Limits.* One flat volatility (no smile or cube), lognormal only, single curve, no day count.
+
 **2. Purpose and place in the project**
 > The market-standard pricer for European swaptions and the first rates product of the lab. It depends on `yield_curve` (discount factors) and `black_scholes` (`norm_cdf`, validation). `hull_white.py` reuses its schedule, accruals, validation and `black_formula` (for zero-coupon bond options), and compares its zero-volatility limit to `black_swaption_price` with σ = 0.
 
@@ -545,8 +640,18 @@ The planned names `rates/curve`, `rates/swaption_black`, `rates/hull_white` beca
 **1. 30-second pitch**
 > `hull_white.py` implements the Hull-White one-factor short-rate model fitted exactly to today's curve. With a mean reversion a and a normal volatility σ, it gives zero-coupon bond prices at any future date and state, closed-form options on zero-coupon bonds, and European swaptions by Jamshidian's decomposition: find the one state where the strike coupon bond is worth par, and the swaption becomes a sum of bond options. A Monte Carlo pricer that samples the state and the discount factor exactly at expiry validates the closed form. Bermudans are deliberately deferred.
 
+**1b. 2-minute walkthrough**
+> *Purpose.* The first term-structure model of the lab. It prices bonds, bond options and European swaptions consistently from the curve and two parameters, and it is the basis for a future Bermudan pricer.
+> *API.* `HullWhiteModel(curve, mean_reversion, volatility)` is a frozen dataclass; σ is absolute (0.01 = 100 bp). The functions are `zero_coupon_bond_price(model, t, T, state)`, `zero_coupon_bond_option_price`, `jamshidian_swaption_price` (same swap conventions as Black) and `monte_carlo_swaption_price(..., *, num_paths, seed)`.
+> *Structure.* The model and its deterministic functions B, Var x, V and C. Then the bond formulas, then Jamshidian (cash flows, precomputed (c_i A_i, B_i), `critical_state`), then the exact sampler and the Monte Carlo pricer.
+> *Algorithm.* Write r = x + φ with x an Ornstein-Uhlenbeck process, so P(t,T|x) uses only P(0, ·) and fits the curve exactly. For Jamshidian: find x* where the strike coupon bond is worth 1 (doubling bracket, then bisection to 1e-14), set X_i = P(T_0, T_i | x*), and sum the zero-coupon bond options, each a Black formula with σ_P = B·√Var x.
+> *Choices.* The x-state rather than θ(t) (no forward-curve derivative). Jamshidian as the pricer. Integration and Monte Carlo as independent checks. Bisection rather than Newton, because the function is monotone. Exact joint sampling of (x, ∫x). a and σ are inputs, not calibrated. Bermudans deferred (ADR-015).
+> *Errors.* a ≤ 0, σ < 0 and K ≤ 0 are rejected (Jamshidian needs positive coupons). An overflow returns +∞ inside the root search. `expm1` handles small aτ; the remaining cancellation in V is documented.
+> *Tests.* Fit to the curve to 1e-15; bond no-arbitrage at t > 0 to 1e-12; Jamshidian against an independent integration written in the test (1e-11); NumPy/SciPy re-derivation (3e-15); Monte Carlo within 4 SE; parity.
+> *Limits.* One factor (perfectly correlated rates), Gaussian rates, constant parameters, no calibration, European exercise only.
+
 **2. Purpose and place in the project**
-> It is the first term-structure model of the lab: unlike Black, it prices all swaptions (and later Bermudans) consistently from two parameters and the curve. It depends on `yield_curve` (P(0, T)), `swaption` (schedule, accruals, `black_formula`, validation), `monte_carlo` (result type, mean/standard error, settings validation) and `black_scholes` (validation, CALL/PUT). Nothing depends on it yet; a Bermudan tree and the C# port would.
+> It is the first term-structure model of the lab: unlike Black, it prices all swaptions (and later Bermudans) consistently from two parameters and the curve. It depends on `yield_curve` (P(0, T)), `swaption` (schedule, accruals, `black_formula`, validation), `monte_carlo` (result type, mean/standard error, settings validation) and `black_scholes` (validation, CALL/PUT). No other Python module depends on it; it is ported as `Rates/HullWhite.cs`, and a future Bermudan tree would build on it.
 
 **3. Inputs, outputs and API**
 > `HullWhiteModel(curve, mean_reversion, volatility)`: frozen dataclass, a > 0 per year, σ ≥ 0 absolute (0.01 = 100 bp per √year).
@@ -633,6 +738,14 @@ The planned names `rates/curve`, `rates/swaption_black`, `rates/hull_white` beca
 **12. Trick question**
 > *"Your Hull-White model prices today's zero-coupon bonds perfectly. Haven't you calibrated it, then?"* Only θ(t) is fitted, and it is fitted to the curve, which has nothing to do with volatility. a and σ are free inputs: the model reprices every bond for any a and σ, so bond prices carry no information about them. Calibration of a and σ needs option prices (swaptions or caps), which this phase does not do.
 
+### Pitfalls (Phase 4)
+- Discounting the Black swaption twice (A × DF(T_0)): the annuity already contains the discounting.
+- Calling the Black volatility (20 %, lognormal) and the Hull-White σ (1 %, absolute) the same kind of number.
+- Saying Hull-White is "calibrated" because it fits the curve: only θ(t) is fitted; a and σ are free inputs.
+- Saying a payer swaption is a put on the swap rate: it is a call on the rate, or equivalently a put on a coupon bond.
+- Applying Jamshidian to a two-factor model: the decomposition needs monotonicity in a single state variable.
+- Presenting the Bermudan as missing by accident: it was deferred on purpose (ADR-015). Know what it would need.
+
 ---
 
 ## Phase 5: C# port and cross-validation
@@ -654,6 +767,16 @@ Run from the repository root (.NET 10 SDK, see [csharp/README.md](../csharp/READ
 
 **1. 30-second pitch**
 > The C# library `QuantPricing` is a line-by-line port of the Python package: Black-Scholes, Greeks, implied volatility, Monte Carlo with antithetic variates, the yield curve, Black swaptions and Hull-White with Jamshidian and its Monte Carlo check. Same functions, same conventions, same validation rules, PascalCase names. It has no NuGet dependency: the two things .NET lacks, the error function and a normal random generator, are written in the library with textbook methods. A console test runner checks 102 tests, including every case of the shared JSON files that the Python tests also read, and a script compares the two languages case by case: closed forms agree to 7e-15 at worst.
+
+**1b. 2-minute walkthrough**
+> *Purpose.* Proves the central claim of the project: the same models in a production language, validated against the same independent references, with no NuGet dependency.
+> *API.* The Python API in PascalCase (`BlackScholes.Price`, `Greeks.Delta`, `MonteCarlo.MonteCarloPrice`, `YieldCurve`, `Swaption.BlackSwaptionPrice`, `HullWhite.JamshidianSwaptionPrice`) with the same conventions. Enums replace the type strings, .NET exceptions replace Python's, and records replace dataclasses.
+> *Structure.* One C# file per Python module, plus `Validation`, `NormalDistribution` (erf/erfc), `NormalGenerator` (Box-Muller), `Numerics` (compensated sum, expm1) and `OptionType`. The test project is a console runner: `TestFramework`, `SharedCases`, `EquityTests`, `RatesTests`.
+> *Algorithm (runner).* Find `tests/shared` by walking up from the binary, parse the JSON, and turn each (case, output) pair into a named test with its tolerance. Print PASS/FAIL and exit with 0 or 1. With `--values`, print the C# values for `cross_validate.py`.
+> *Choices.* Its own erf: a positive-term series below 2 and Laplace's continued fraction above, so N(x) = ½erfc(−x/√2) is accurate in the tail. Box-Muller on a seeded `Random`. A console runner, because `dotnet test` could not start its test host in the build environment. A line-by-line port, with nothing clever.
+> *Errors.* The same checks in the same places. `ArgumentOutOfRangeException` and `ArgumentException` replace `ValueError`; there is no `TypeError` because the compiler checks types. `Math.Exp` overflow to +∞ is handled explicitly.
+> *Tests.* 102: 44 unit tests and 58 shared checks. Cross-validation: 48 of 52 closed-form outputs bit-identical, worst difference 7.1e-15; Monte Carlo agreement is statistical. Agreement shows the port is faithful, not that the model is right.
+> *Limits.* No CI yet, no test filtering, and seeds are not portable across languages.
 
 **2. Purpose and place in the project**
 > It answers the project's central claim: the same models in two languages, validated against the same independent references. It also shows the port is mechanical when the Python API was designed for it (positional market inputs, explicit settings, plain result records). Nothing in Python depends on it; `scripts/cross_validate.py` calls both sides. Inside the library the dependency graph is the same as in Python: `Greeks`, `ImpliedVol`, `MonteCarlo` build on `BlackScholes`; `Swaption` on `YieldCurve`; `HullWhite` on `YieldCurve`, `Swaption` (`BlackFormula`, schedule) and `MonteCarlo` (result type, statistics); everything uses `Validation`, `NormalDistribution` and `Numerics`.
@@ -726,6 +849,16 @@ Run from the repository root (.NET 10 SDK, see [csharp/README.md](../csharp/READ
 **1. 30-second pitch**
 > Two small programs, one per language, time the same four workloads: 100 000 Black-Scholes prices, a 200 000-path Monte Carlo (plain and antithetic) and 1 000 Hull-White Jamshidian swaptions. Each workload runs 3 times untimed, then 7 timed times; median and minimum are reported, with a checksum to prove both sides did the same work. On this machine C# is 8 to 17 times faster; all figures are measured and recorded in docs/benchmarks.md with the hardware and runtime.
 
+**1b. 2-minute walkthrough**
+> *Purpose.* Answers "what does the port buy?" with measurements rather than claims.
+> *API.* Two programs with no arguments, `QuantPricing.Benchmarks` and `scripts/benchmark_python.py`. Each prints its runtime and machine, then a table of median, minimum, time per unit and a checksum.
+> *Structure.* Constants, one method per workload (100 000 Black-Scholes prices, a 200 000-path Monte Carlo plain and antithetic, 1 000 Jamshidian swaptions), and a `Report` helper.
+> *Algorithm.* Fixed inputs; 3 untimed warm-up runs; 7 timed runs on a monotonic clock; report the median and the minimum. Each program is run three times and the summary takes the median of the medians.
+> *Choices.* Stopwatch and `perf_counter` rather than BenchmarkDotNet, so the protocol is identical on both sides and has no dependency. 3 warm-ups, because with 1 the C# results were unstable (tiered JIT). Median and minimum rather than the mean, because the machine is a shared VM.
+> *Errors and noise.* Checksums prove both sides did the same work: they are identical for Black-Scholes and Jamshidian, and differ for Monte Carlo because the random streams differ. Runs agree within 12 % (C#) and 9 % (Python).
+> *Results.* C# is 8× faster on Black-Scholes, 13× on Jamshidian, 14× on plain Monte Carlo and 17× with antithetics. The general reason is JIT-compiled code on unboxed doubles against interpreted bytecode with a float object per operation. The differences between workloads were not profiled.
+> *Limits.* One machine, single-threaded scalar code, no NumPy column, no memory figures. It is not a general statement about the two languages.
+
 **2. Purpose and place in the project**
 > It answers the roadmap question "what does the C# port buy?" with measurements, and it gives a performance baseline before any optimisation. It calls only the public API of each library; nothing depends on it.
 
@@ -772,22 +905,41 @@ Run from the repository root (.NET 10 SDK, see [csharp/README.md](../csharp/READ
 **12. Trick question**
 > *"C# is 15 times faster, so a bank should write everything in C#?"* The benchmark measures my plain-Python loops, not Python's best case: NumPy or a compiled extension would change the Monte Carlo figure, and the pricing library is rarely the bottleneck compared with data and calibration. The useful conclusion is narrower: for the same algorithm written as scalar loops, JIT-compiled C# is about an order of magnitude faster here.
 
+### Pitfalls (Phase 5)
+- "Python and C# agree, so the prices are right." Agreement only proves the port is faithful.
+- Quoting the speed-up as a fact about the languages: it compares two scalar implementations on one VM, with no NumPy.
+- Not knowing why there is no xUnit: `dotnet test` could not start its test host in the build environment (ADR-019).
+- Not knowing how erf is computed in C#: a positive-term series below 2 and a continued fraction above, no coefficient table.
+- Forgetting the open item: the CI workflow is written but not pushed (ADR-022).
+
 ---
 
 ## Phase 6: Overall project
 
+Phase 6 changed no pricing code (ADR-023). This section is the project-level material. The full oral exam, with its order, timings and pass criteria, is in [oral-validation.md](oral-validation.md).
+
+**30-second pitch (whole project)**
+> Quant Pricing Lab is a derivatives pricing library written twice, in Python and in C#, with the same API. It covers Black-Scholes and its Greeks, implied volatility, Monte Carlo with variance reduction, a yield curve, Black swaptions and the Hull-White model with Jamshidian's formula. Every expected value in the tests comes from an independent reference stored in shared JSON files, and both languages are checked against those files and then against each other. 130 Python tests and 102 C# tests pass, the closed forms agree across languages to 7e-15, and C# is 8 to 17 times faster.
+
 **Likely interview questions**
 
 - **Walk me through the project in two minutes.**
-  > TODO (Phase 6).
+  > See the global 2-minute pitch in [oral-validation.md](oral-validation.md#2-global-pitch-2-minutes). In short: the motivation (a Python research side and a C# production side), the models in three blocks (equity closed forms, Monte Carlo, rates), the validation strategy (references, invariants, convergence, cross-language), two results with numbers (Hull's swaption 2.0710 vs 2.07; Jamshidian vs Monte Carlo within 4 SE), the measured speed-up, and the honest limits.
 - **Walk me through the code of one module, from the public function to the tests.**
-  > TODO (Phase 6).
+  > Use the 2-minute walkthrough of that module in this guide: purpose, API, structure and call flow, algorithm, choices and rejected alternatives, errors, tests and what they prove, limits. For example, `implied_volatility` validates, checks the no-arbitrage bounds, builds a bracket by doubling, runs Newton steps with the analytical vega, falls back to bisection when a step leaves the bracket, and stops on a 1e-10 volatility step. Round trips on 11 cases and starts from poor initial guesses test it.
 - **What would break if this code went into production tomorrow?**
-  > TODO (Phase 6).
+  > Market conventions: no day counts, calendars or settlement lags, and a single curve where real desks use OIS discounting with separate projection curves. The lognormal Black swaption fails with negative rates. There is no smile and no calibration of Hull-White. Performance: scalar Python is too slow for a risk run, and nothing is vectorised or parallel. Operations: no CI, no logging, no packaging, no market-data interface. The numerical core (closed forms, solver, Jamshidian) would survive; the plumbing around it would not.
 - **What would you add next, and why?**
-  > TODO (Phase 6).
+  > First a Bermudan swaption on a Hull-White trinomial tree: it is the natural next product, the European Jamshidian price gives a built-in test, and it adds a lattice method to the lab. Then calibration of σ to co-terminal swaptions, which makes the model usable. Then Bachelier for negative rates and the CI workflow. Longer term: stochastic volatility (Heston), local volatility, a multi-curve framework and xVA.
 - **Which design decision would you change with hindsight?**
-  > TODO (Phase 6): answer from the decision log in [architecture.md](architecture.md).
+  > Two candidates from the decision log. ADR-003: the `erf`-based CDF in Python. `erfc` costs the same and keeps the left tail accurate, which the C# port showed (ADR-016). It is a one-line change that I would make in a code phase, with a test on N(−10). ADR-005: one function per Greek. It is clean for testing, but a hedging workflow wants all Greeks at once; I would add an `all_greeks` function that shares d1 and d2, and keep the single functions.
+- **How long did it take, and what was hardest?**
+  > Answer with your own experience. A factual anchor: the hardest numerical piece to validate was Hull-White, because there is no textbook value for an arbitrary curve. It needed three independent checks (integration, exact Monte Carlo, an external re-derivation).
 
 **Trick question**
-> TODO (Phase 6).
+> *"You have 232 passing tests. Is the library correct?"* Tests prove agreement with the references and invariants on the tested domain, nothing more. They do not prove the models fit markets, that the extreme tails are accurate, or that the Monte Carlo checks pass for every seed. And the 102 C# tests repeat the same kinds of check in another language: they prove the port, not more about the model. The right answer is "correct against these references, within these tolerances, on this domain", followed by the list of limits.
+
+### Pitfalls (Phase 6)
+- Reciting formulas without the code: the oral test is the whole module (API, structure, errors, tests, limits).
+- Quoting a figure you cannot source. Every figure in [oral-validation.md](oral-validation.md#4-figures-to-know-by-heart) has its origin next to it.
+- Overselling: say "European only, single curve, not calibrated" before the interviewer does.

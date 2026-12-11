@@ -1,6 +1,6 @@
 # Theory
 
-Mathematical and numerical background for each model in the lab. Each section is completed in the phase that implements the model.
+Mathematical and numerical background for each model in the lab (v1.0.0: complete for every phase). Sections 1 to 7 cover the models of Phases 2 to 4. Section 8 covers the numerical building blocks of the C# port (Phase 5). Section 9 summarises how every result is validated.
 
 This document is one part of the explanation of a module, not the whole of it. It covers the model, the maths and the numerical method. The rest of what is needed to explain a module in an interview (purpose and place in the project, public API and conventions, code structure and call flow, dependencies, error handling, tests, limitations) lives in the module walkthrough in [interview-guide.md](interview-guide.md), and structural choices live in the decision log of [architecture.md](architecture.md). Each section below links the maths to the code but does not try to replace the walkthrough.
 
@@ -75,7 +75,7 @@ In the order of the code:
 
 ### Alternatives considered
 - **Normal CDF from SciPy** (`scipy.stats.norm.cdf`): accurate, but adds a heavy dependency for a one-line function; rejected (standard library only in this phase).
-- **Hand-written rational approximation** (Abramowitz-Stegun 26.2.17, Hart, West): useful in languages without `erf`, but less accurate (about 1e-7 for A&S) and harder to defend than a library call; rejected. .NET has no built-in `erf`, so the C# port (Phase 5) will need to document its own choice.
+- **Hand-written rational approximation** (Abramowitz-Stegun 26.2.17, Hart, West): useful in languages without `erf`, but less accurate (about 1e-7 for A&S) and harder to defend than a library call; rejected. .NET has no built-in `erf`, so the C# port documents its own choice (ADR-016, section 8).
 - **`erfc` instead of `erf`**: better relative accuracy in the left tail; kept as an extension (see Numerical choices).
 - **Vectorised NumPy API**: faster on arrays, but adds a dependency and makes validation and edge cases harder to explain; scalar functions were chosen for clarity.
 
@@ -334,7 +334,7 @@ Measured with `examples/monte_carlo_example.py` (reference call S = K = 100, r =
 - Plain Python loop: about 1 µs per payoff evaluation (100 000 paths in about 0.1 s measured above); too slow for production risk.
 - One-step simulation only works for path-independent payoffs under a model with an exact solution; barriers, Asians or local volatility need time stepping.
 - The reported confidence interval relies on the central limit theorem: unreliable for small N and for rare-event payoffs.
-- Results are reproducible for a given Python version; `random` guarantees the same sequence for `random()` across versions but documents no such guarantee for `normalvariate`, and the C# port will use a different generator (statistical agreement only).
+- Results are reproducible for a given Python version; `random` guarantees the same sequence for `random()` across versions but documents no such guarantee for `normalvariate`, and the C# port uses a different generator (statistical agreement only, section 8).
 
 ### References
 - P. Glasserman (2003), *Monte Carlo Methods in Financial Engineering*, Springer: chapter 3 (exact simulation of GBM), section 4.2 (antithetic variates, including the monotonicity argument), section 4.1 (control variates), chapter 5 (quasi-Monte Carlo).
@@ -684,3 +684,36 @@ The C# port (`csharp/src/QuantPricing`) uses the same models and formulas as sec
 - W. J. Cody (1969), *Rational Chebyshev approximations for the error function*, Mathematics of Computation 23(107) (the rejected rational approximation).
 - G. E. P. Box, M. E. Muller (1958), *A note on the generation of random normal deviates*, Annals of Mathematical Statistics 29(2).
 - A. Neumaier (1974), *Rundungsfehleranalyse einiger Verfahren zur Summation endlicher Summen*, ZAMM 54 (compensated summation).
+
+---
+
+## 9. Validation across the project (Phase 6 summary)
+
+This section adds no new model. It gathers, in one place, how each result in sections 1 to 8 is checked, so that the validation strategy can be explained as a whole.
+
+### Three kinds of evidence
+1. **Independent reference values**: textbook examples (Hull's Black-Scholes, index option and swaption examples), closed forms evaluated outside the code (the reference ATM call, curve discount factors, the forward swap rate on a flat curve, Hull-White at σ = 0), and an independent numerical integration (Hull-White swaptions; also re-derived with NumPy/SciPy, outside the library).
+2. **Invariants** that do not need a reference: put-call parity, payer-receiver parity, no-arbitrage bounds, monotonicity in σ and K, the exact fit of Hull-White to the curve, P(0,t)·E^t[P(t,T)] = P(0,T), Σ c_i X_i = 1 in Jamshidian.
+3. **Convergence and statistics**: analytical Greeks against central finite differences; implied volatility round trips; Monte Carlo within 4 standard errors of the closed form (ADR-011), with SE ∝ 1/√N; the Hull-White closed form against an exact Monte Carlo.
+
+### Per model
+
+| Model | Reference values | Invariants | Convergence / statistics |
+|-------|------------------|------------|--------------------------|
+| Black-Scholes (1) | 10.45058357 / 5.573526022; Hull 4.76 / 0.81 / 51.83 | Put-call parity, bounds, monotonic in σ, deterministic limits | — |
+| Greeks (2) | Hand-evaluated values at the reference point | Call/put relations, equal gamma and vega | Central finite differences of `price` |
+| Implied volatility (3) | Textbook prices give back 20 % | Bounds checked before solving | Round trips on 11 cases and from poor initial guesses |
+| Monte Carlo (4) | Analytical prices only (never a stored MC output) | Same seed gives the same result; global `random` state untouched | Within 4 SE; SE·√N constant; variance ratio ≈ 0.50 |
+| Yield curve (5) | Closed forms for DF, zero and forward rates | Pillars returned exactly; DF > 0; forwards constant per segment | — |
+| Black swaption (6) | Hull: 6.0909 %, 2.07 | Payer − receiver = A(S − K); Black-76 = Black-Scholes when F is a forward | Continuity as σ → 0 |
+| Hull-White (7) | Independent integration (1e-11), NumPy/SciPy (3e-15) | Fit to the curve to 1e-15; bond no-arbitrage; parity | Exact Monte Carlo within 4 SE |
+| C# building blocks (8) | CPython `math.erf`/`math.erfc` | Continuity at the switch point x = 2 | Moments of Box-Muller draws within 4 SE |
+
+### Across languages
+Both languages check the same 57 expected outputs of `tests/shared/*.json` against these independent references. `scripts/cross_validate.py` then compares them with each other. At v1.0.0, 48 of the 52 closed-form outputs are bit-identical and the worst difference is 7.1e-15. The Monte Carlo prices differ by −0.17 to +1.57 combined standard errors, because the random streams differ.
+
+### What the validation does not prove
+- That the models fit real markets: there is no smile, no calibration of a and σ, and no market data.
+- Accuracy outside the tested domain: extreme tails, a < 1e-4 in Hull-White, deep OTM implied volatilities.
+- That the Monte Carlo tests hold for every seed. They are run with fixed seeds, and the 4-SE rule makes a false failure unlikely (about 6e-5 per check), not impossible.
+- That agreement between Python and C# means correctness. It only shows the port is faithful; correctness rests on the independent references.

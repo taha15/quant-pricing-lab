@@ -9,9 +9,9 @@ This folder holds **language-agnostic test cases** in JSON. The Python test suit
 - **Explicit tolerances.** Every case states its tolerance and whether it is absolute or relative.
 - **Traceability.** Every case documents where its expected value comes from.
 
-## Planned format
+## Base format
 
-One file per model family (e.g. `black_scholes.json`, `implied_vol.json`, `monte_carlo.json`, `swaption_black.json`, `hull_white.json`), each containing a list of cases:
+One file per model family (`black_scholes_cases.json`, `monte_carlo_cases.json`, `rates_cases.json`), each containing a list of cases. The base format below was written in Phase 1; the refinements of each phase are listed further down:
 
 ```json
 {
@@ -31,7 +31,7 @@ One file per model family (e.g. `black_scholes.json`, `implied_vol.json`, `monte
 }
 ```
 
-For Monte Carlo cases, `expected` will hold the analytical reference, and the check is statistical: the reference must fall within a confidence interval built from the reported standard error.
+For Monte Carlo cases, `expected` holds the analytical reference, and the check is statistical: the reference must fall within a confidence interval built from the reported standard error.
 
 ## Files
 
