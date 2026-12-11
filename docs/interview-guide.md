@@ -281,49 +281,110 @@ Tests: `python/tests/` (`unittest`, standard library only), plus the shared case
 
 ## Phase 3: Monte Carlo
 
+How the module fits in:
+
+```
+black_scholes.py   validation, is_deterministic, price()
+      ▲
+      └──────────── monte_carlo.py   monte_carlo_price(), convergence_study()
+                                     uses the validation helpers, the deterministic
+                                     shortcut, and price() as the reference
+```
+
+Tests: `python/tests/test_monte_carlo.py` and `python/tests/test_shared_monte_carlo_cases.py` (shared cases in `tests/shared/monte_carlo_cases.json`). Example: `examples/monte_carlo_example.py`. Run from the `quant-pricing-lab` folder:
+`PYTHONPATH=python python3 -m unittest discover -s python/tests`
+
 ### Module `monte_carlo`
 
 **1. 30-second pitch**
-> TODO (Phase 3).
+> `monte_carlo.py` prices a European call or put by simulation under the same model as Black-Scholes. It samples the terminal spot directly from the exact solution of the GBM, one normal draw per path, averages the discounted payoffs, and returns not just a price but a `MonteCarloResult` with the standard error, a 95 % confidence interval and the path counts. Antithetic variates are an option, the seed is mandatory so every run is reproducible, and the tests check that the price is within 4 standard errors of the closed form and that the error falls like 1/√N.
 
 **2. Purpose and place in the project**
-> TODO (Phase 3): European option price under GBM by simulation, with an error estimate; checked against `black_scholes`.
+> It introduces the simulation method on a problem whose answer is known, so the method itself can be validated: Black-Scholes is the reference. It depends on `black_scholes.py` only (validation helpers, `is_deterministic`, and `price` for the deterministic case and as the convergence reference). Nothing depends on it yet; the same engine is the starting point for path-dependent products and for checking Hull-White prices in Phase 4, and it will be ported to C# in Phase 5.
 
 **3. Inputs, outputs and API**
-> TODO (Phase 3): number of paths, steps, seed, antithetic flag; result (price, standard error, confidence interval).
+> `monte_carlo_price(spot, strike, rate, dividend_yield, volatility, expiry, option_type, *, num_paths, seed, antithetic=False) -> MonteCarloResult`.
+> The first seven arguments are exactly those of `price` (same units: decimals, years, `"call"`/`"put"`). The settings are **keyword-only**, so a call site always reads `num_paths=100_000, seed=42`. `num_paths` counts simulated terminal spots, i.e. payoff evaluations, in both modes; with antithetic variates it must be even.
+> `MonteCarloResult` is a frozen dataclass: `price`, `standard_error`, `confidence_interval` (a `(lower, upper)` tuple), `num_paths`, `num_samples` (N or N/2: the number of independent samples behind the standard error) and `antithetic`.
+> `convergence_study(..., *, path_counts, seed, antithetic=False) -> list[ConvergenceRow]`: one run per path count; each `ConvergenceRow` holds the MC price, its SE, the Black-Scholes price, the signed error, the error in units of SE and whether the reference is in the 95 % interval.
+> There is no `num_steps` argument: a European payoff needs one exact step (see section 6).
 
 **4. Code structure and call flow**
-> TODO (Phase 3): path generation, payoff, estimator; random number generator dependency and why.
+> One file, four blocks. (1) Constants and result types: `Z_95`, `MIN_PATHS`, `MIN_PATHS_ANTITHETIC`, `MonteCarloResult`, `ConvergenceRow`. (2) Validation: `check_integer`, `validate_simulation_settings` (market inputs reuse the helpers of `black_scholes.py`). (3) Building blocks: `payoff`, `mean_and_standard_error`, `simulate_samples`. (4) Public API: `monte_carlo_price`, `convergence_study`.
+> Call flow: `monte_carlo_price` → `validate_market_inputs` / `validate_volatility` / `validate_simulation_settings` → `is_deterministic`? → `black_scholes.price` (SE 0), otherwise `random.Random(seed)` → `simulate_samples` (→ `payoff`) → `mean_and_standard_error` → discount → interval. `convergence_study` → `black_scholes.price` once, then `monte_carlo_price` per path count.
+> Dependencies, all standard library: `math` (exp, sqrt, fsum), `random` (Mersenne Twister generator and normal sampler: a building block, not the pricing algorithm), `dataclasses` (result types).
 
 **5. Algorithm**
-> TODO (Phase 3): seeded generator, normal draws, terminal spot (exact GBM solution vs time stepping), payoff, discounted mean, standard error, confidence interval, antithetic pairing.
+> 1. Validate market inputs and settings.
+> 2. n = N/2 with antithetic variates, else n = N.
+> 3. If σ√T = 0: return the exact deterministic price, SE 0, one-point interval (no draws).
+> 4. Generator = `random.Random(seed)`; drift = (r − q − σ²/2)T, diffusion = σ√T.
+> 5. For each of n samples: Z = `normalvariate(0, 1)`; S_T = S·exp(drift + diffusion·Z); sample = payoff(S_T), or with antithetics ½[payoff(S_T(Z)) + payoff(S_T(−Z))].
+> 6. Mean, unbiased sample variance (second pass), SE = s/√n.
+> 7. Price = e^{−rT}·mean, SE = e^{−rT}·SE, interval = price ± 1.959964·SE.
 
 **6. Design choices and rejected alternatives**
-> TODO (Phase 3): random number generator, exact simulation vs Euler discretisation, antithetic variates vs control variates or quasi-random sequences, result object vs tuple.
+> - **Exact one-step simulation, not Euler.** The GBM has a closed-form solution, so sampling S_T directly is exact: the only error is statistical. Euler would add a discretisation bias, a time-step parameter to justify, and N×steps draws; it is only needed when no exact solution exists. (ADR-008)
+> - **Result dataclass rather than a float or a tuple.** A Monte Carlo price without its error is not interpretable; a frozen dataclass names each field, is immutable, compares by value (used by the reproducibility test) and maps to a C# record. A tuple would rely on positional order; a dict has no fixed schema. (ADR-009)
+> - **Mandatory integer seed and a private `random.Random`.** Same inputs, same output; no hidden dependency on the global `random` state. Rejected: optional seed (silently non-reproducible runs), `random.seed()` on the global module (side effects on other code), passing a generator object (more flexible, but a second way to do the same thing). (ADR-010)
+> - **`normalvariate` rather than `gauss`** (which caches the second Box-Muller draw) or a hand-written Box-Muller.
+> - **Antithetic variates as an option, not control variates or quasi-Monte Carlo**: two lines of code, no parameter to estimate, and the standard error stays valid as long as it is computed on pair averages. Control variates and QMC are documented extensions (theory section 4).
+> - **`num_paths` counts payoff evaluations in both modes**, so "plain vs antithetic at the same N" is a fair, same-cost comparison.
+> - **Scalar loop and a list of samples** rather than NumPy: no dependency, every step readable; speed is a Phase 5 topic.
+> - **Deterministic shortcut through `black_scholes.price`** rather than simulating constant paths: exact, consistent with `price` to the last bit, and no random draws wasted.
 
 **7. Error handling, validation and edge cases**
-> TODO (Phase 3): standard error of antithetic estimators (pairs are not independent), very small number of paths, odd path count with antithetics, deep OTM payoffs.
+> - Market inputs: exactly the rules of `price` (`TypeError` for non-numbers including `bool`; `ValueError` for NaN/∞, S ≤ 0, K ≤ 0, σ < 0, T < 0, unknown option type), through the same shared helpers.
+> - Settings: `num_paths` and `seed` must be `int` (not `bool`, not `float`) → `TypeError`; `antithetic` must be a `bool` → `TypeError`; `num_paths < 2`, or with antithetics `< 4` or odd → `ValueError`. Settings are validated even in the deterministic case.
+> - Expiry 0 or volatility 0: exact price, SE 0, interval [price, price].
+> - Antithetic standard error: computed on the N/2 pair averages, which are independent; using the N correlated payoffs would give a wrong (too small) error.
+> - Variance computed in two passes with `math.fsum`, avoiding the cancellation of E[X²] − E[X]² for deep ITM options.
+> - Deep OTM: if no path finishes in the money, price and SE are both 0 while the true price is positive; documented and tested as a limit, not hidden.
 
 **8. Tests and what they prove**
-> TODO (Phase 3): analytical price inside the confidence interval, 1/√N decay of the standard error, measured variance reduction, determinism with a fixed seed.
+> `test_monte_carlo.py` (24 test methods, grids run as sub-tests):
+> (a) **Convergence to Black-Scholes** on a 7-case grid (ATM call/put, Hull's examples incl. dividend yield, OTM call and put), plain and antithetic, 100 000 paths, seed 42: |MC − BS| ≤ 4 SE. Why 4 and not 1.96: at 1.96 a correct code misses one run in twenty, so 14 checks would make the test depend on the seed; at 4 a miss has probability about 6e-5 and signals a bug. Plus a check that the SE is below 1 % of the price, so the test cannot pass only because the error bar is huge.
+> (b) **Standard error**: interval = price ± Z_95·SE; Z_95 equals `NormalDist().inv_cdf(0.975)`; SE·√N within 10 % of its value at N = 256 000 for N from 4 000 (the 1/√N law); mean and SE of the sample 1, 2, 3, 4 against a hand computation.
+> (c) **Antithetic variance reduction**: variance ratio < 0.75 on the ATM call (measured about 0.50), and antithetic SE below plain SE on the whole grid (guaranteed for monotone payoffs).
+> (d) **Reproducibility**: same seed → identical `MonteCarloResult`; different seed → different price; the global `random` state is untouched; `convergence_study` rows equal single runs.
+> (e) **Edge cases**: expiry 0 (intrinsic, SE 0), volatility 0 (discounted forward payoff), continuity at σ = 1e-6, minimum path counts, deep OTM with no ITM path.
+> (f) **Invalid inputs**: market inputs, settings types and values, keyword-only settings, invalid `path_counts`.
+> `test_shared_monte_carlo_cases.py` (2 test methods): file format, and 5 shared JSON cases with analytical references and a `standard_errors` tolerance.
+> They do **not** prove: that the generator is statistically perfect (we rely on Mersenne Twister), that the 4-SE rule holds for every seed (only for the fixed ones; a property, not a proof), accuracy for rare events, or anything about path-dependent products.
 
 **9. Performance and complexity**
-> TODO (Phase 3): in terms of the number of paths and time steps; vectorised vs batched memory use.
+> Time O(N) payoff evaluations (one `exp` and one draw each; antithetics: N/2 draws and N exps), memory O(n) for the list of samples. Measured on the reference call with 100 000 paths: about 0.10 s plain and 0.07 s antithetic (AMD EPYC, Python 3.12; antithetics are faster because they make half as many normal draws). Accuracy costs quadratically: dividing the SE by 10 needs 100× the paths. Whole test suite: about 3 s.
 
 **10. Limitations and extensions**
-> TODO (Phase 3).
+> European, path-independent payoffs only; constant parameters; slow scalar Python; the CLT-based interval is unreliable for small N or rare events; reproducibility is per Python version and not across languages. Extensions: control variates (discounted S_T or a similar option), quasi-Monte Carlo (Sobol) with randomisation, importance sampling for deep OTM, time stepping for path-dependent payoffs (Asian, barrier), NumPy vectorisation and batching (O(batch) memory with streaming variance), Greeks by pathwise derivatives or likelihood ratio.
 
 **11. Likely interview questions**
 
 - **How do you measure the accuracy of a Monte Carlo price?**
-  > TODO (Phase 3).
+  > With the standard error: sample standard deviation of the independent samples divided by √n, discounted. By the CLT the estimate is approximately normal around the true price, so price ± 1.96 SE is a 95 % confidence interval. On the reference call, 100 000 paths give SE ≈ 0.046 on a price of 10.45.
 - **What are antithetic variates, and why do they reduce variance?**
-  > TODO (Phase 3).
+  > Use each draw Z twice, as Z and −Z, and average the two payoffs. The pair average has variance ½[Var f + Cov(f(Z), f(−Z))]; for a monotone payoff like a call the covariance is negative, so it beats two independent draws. Measured here: variance ratio about 0.50 on the ATM call.
+- **When do antithetic variates not help?**
+  > When the payoff is symmetric in Z (an even function, e.g. close to a straddle at the money): the covariance is positive and the variance increases. They also help little when most paths pay zero (deep OTM: measured ratio about 0.8 on the OTM put of Hull's example).
+- **How do you compute the standard error with antithetic variates?**
+  > On the N/2 pair averages, which are independent. The two paths of a pair are not independent, so treating the N payoffs as N samples would give a wrong error.
+- **Why don't you use Euler time steps?**
+  > The GBM has an exact solution, so one exact step gives exact samples of S_T for a European payoff. Euler would only add bias and cost; I would need it for path-dependent payoffs or models without a closed-form solution.
+- **What is the −σ²/2 in the exponent?**
+  > The Itô correction: E[exp(σ√T Z)] = e^{σ²T/2}, so subtracting σ²T/2 makes E[S_T] = S e^{(r−q)T}, the forward. Forgetting it biases every price up, and the 4-SE test would catch it.
 - **How do you make your Monte Carlo tests deterministic, and is that enough?**
-  > TODO (Phase 3).
+  > The seed is a mandatory argument and each run has its own `random.Random(seed)`, so results are bit-for-bit reproducible. That alone is not enough: a test that passes for one hand-picked seed proves little, so the tolerance is statistical (4 SE, miss probability about 6e-5), and the same seeds are used across the whole grid rather than tuned per case.
+- **Why is the seed required and keyword-only?**
+  > A Monte Carlo price that changes on every call is hard to debug and impossible to test; making the seed mandatory turns non-reproducibility into an error. Keyword-only so that `100_000, 42` can never be swapped by position.
+- **Why return a dataclass and not just the price?**
+  > The price alone is not interpretable without its error. The dataclass names the fields, is immutable, compares by value, and maps directly to a C# record.
+- **When would you use Monte Carlo instead of a closed form or a PDE?**
+  > When there is no closed form and the dimension is high: path-dependent products, many underlyings, stochastic volatility. The MC error rate 1/√N does not depend on the dimension, whereas PDE grids explode with it. For a single European option the closed form wins.
+- **How many paths do you need for an error of 0.01 on the reference call?**
+  > SE·√N ≈ 14.7 measured (plain), so N ≈ (14.7 / 0.01)² ≈ 2.2 million paths for SE = 0.01; about half with antithetics (SE·√N ≈ 10.4 → about 1.1 million).
 
 **12. Trick question**
-> TODO (Phase 3).
+> *"Your 95 % interval did not contain the Black-Scholes price at 1 000 and 4 000 paths. Is the code wrong?"* No: a 95 % interval misses the true value in about one run out of twenty by construction, and in the convergence table the rows share their first draws, so one unlucky start shows on several rows. Measured: the error is about 2 SE at N = 1 000 and 4 000, then 0.12 SE at 256 000. A bug would show as an error that stays many SE away as N grows (e.g. a missing Itô term gives a fixed bias).
 
 ---
 

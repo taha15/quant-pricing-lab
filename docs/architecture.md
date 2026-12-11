@@ -1,6 +1,6 @@
 # Architecture
 
-> Status: Phase 2 modules (`black_scholes`, `greeks`, `implied_vol`) are implemented; later modules are still planned and their names may change. This document is updated to match what is actually built.
+> Status: Phase 2 modules (`black_scholes`, `greeks`, `implied_vol`) and the Phase 3 module (`monte_carlo`) are implemented; later modules are still planned and their names may change. This document is updated to match what is actually built.
 
 ## Design goals
 
@@ -33,20 +33,24 @@ For each module, this document should let the owner answer the structural part o
 | `black_scholes.py` | 2 | Implemented | `price`; shared helpers: validation, `norm_cdf`/`norm_pdf`, `d1_d2`, discounting, `is_deterministic` |
 | `greeks.py` | 2 | Implemented | Analytical `delta`, `gamma`, `vega`, `theta`, `rho` (same signature as `price`) |
 | `implied_vol.py` | 2 | Implemented | `implied_volatility`, `arbitrage_bounds`, `ImpliedVolatilityError` |
-| `monte_carlo.py` | 3 | Planned | GBM path simulation, European MC pricer, antithetic variates, standard error |
+| `monte_carlo.py` | 3 | Implemented | `monte_carlo_price` (exact one-step GBM, optional antithetic variates, explicit seed) returning `MonteCarloResult` (price, standard error, 95 % interval); `convergence_study` returning `ConvergenceRow`s |
 | `rates/curve.py` | 4 | Planned | Yield curve: discount factors, zero and forward rates, interpolation |
 | `rates/swaption_black.py` | 4 | Planned | European swaption under the Black model |
 | `rates/hull_white.py` | 4 | Planned | Hull-White 1F: bond prices, European swaption, Bermudan (if in scope) |
 
-Phase 2 dependency graph (standard library only):
+Dependency graph after Phase 3 (standard library only):
 
 ```
 black_scholes.py  ◄──  greeks.py
-       ▲                   ▲
-       └──── implied_vol.py┘   (uses price() and vega())
+   ▲     ▲                 ▲
+   │     └── implied_vol.py┘   (uses price() and vega())
+   │
+   └──── monte_carlo.py        (uses the validation helpers, is_deterministic()
+                                and price() as the deterministic value and the
+                                convergence reference; random, dataclasses)
 ```
 
-Tests live in `python/tests/` and use `unittest` (ADR-007). `test_shared_cases.py` runs the shared JSON cases of `tests/shared/black_scholes_cases.json`.
+Tests live in `python/tests/` and use `unittest` (ADR-007). `test_shared_cases.py` runs the shared JSON cases of `tests/shared/black_scholes_cases.json`; `test_shared_monte_carlo_cases.py` runs `tests/shared/monte_carlo_cases.json` with a statistical tolerance (ADR-011).
 
 ## Planned C# projects (`csharp/`)
 
@@ -173,3 +177,39 @@ Entries are never deleted. When a decision is reversed, the old entry is marked 
 - **Decision**: write the tests with the standard-library `unittest` module (`subTest` for grids). They are discovered by `python3 -m unittest discover`; `pytest` can also run `unittest` test cases unchanged if it is installed later.
 - **Alternatives**: `pytest` (nicer parametrisation and assertion messages, but an extra dependency not available here).
 - **Consequences**: zero dependencies to run the tests; slightly more verbose assertions. The roadmap's Phase 2 exit criterion now says `unittest`; `CLAUDE.md` still names `pytest` and is left for the owner to update.
+
+### ADR-008: Exact one-step GBM simulation for European Monte Carlo
+
+- **Status**: Accepted
+- **Phase**: 3
+- **Context**: a European payoff depends only on S_T, and under GBM S_T has the closed-form solution S exp((r − q − σ²/2)T + σ√T Z).
+- **Decision**: sample S_T directly with one standard normal draw per path; no time grid and no `num_steps` argument.
+- **Alternatives**: Euler (or Milstein) time stepping of dS = (r − q)S dt + σS dW: introduces a discretisation bias, can produce negative spots (Euler), multiplies the cost by the number of steps, and adds a parameter that must be chosen and justified. Log-Euler on ln S: exact for GBM but equivalent to the one-step solution with extra steps.
+- **Consequences**: the only error is the statistical one, which the standard error measures; the code is a single loop. Path-dependent payoffs and models without an exact solution (local or stochastic volatility) will need a time grid, added when such a product is in scope.
+
+### ADR-009: Monte Carlo returns a frozen dataclass
+
+- **Status**: Accepted
+- **Phase**: 3
+- **Context**: a Monte Carlo estimate is meaningless without its error; the API of Phase 2 returns plain floats.
+- **Decision**: `monte_carlo_price` returns `MonteCarloResult(price, standard_error, confidence_interval, num_paths, num_samples, antithetic)`; `convergence_study` returns a list of `ConvergenceRow`. Both are `@dataclass(frozen=True)`.
+- **Alternatives**: a float (drops the error); a tuple (positional, easy to misread); a dict (no fixed schema, typos go unnoticed); a mutable class (results could be altered after the fact).
+- **Consequences**: self-describing results, value equality (used by the reproducibility test), direct mapping to a C# `record`. Callers write `result.price` instead of `result`; the Black-Scholes API keeps returning floats because it has no error to report.
+
+### ADR-010: Mandatory integer seed and a private generator
+
+- **Status**: Accepted
+- **Phase**: 3
+- **Context**: tests and debugging require reproducible prices; the architecture rule says randomness only through an explicit seed or generator argument.
+- **Decision**: `seed` is a required, keyword-only `int`; each call creates its own `random.Random(seed)` (Mersenne Twister) and draws normals with `normalvariate(0, 1)`. All simulation settings (`num_paths`, `seed`, `antithetic`) are keyword-only.
+- **Alternatives**: optional seed defaulting to system entropy (silently non-reproducible); seeding the global `random` module (side effects on and from other code); accepting a generator object (more flexible for chaining runs, but a second way to pass randomness); `Random.gauss` (caches the second Box-Muller draw, not thread-safe); NumPy's `default_rng` (better generator, but a dependency).
+- **Consequences**: identical inputs and seed give an identical result for a given Python version, and the global random state is untouched (tested). Sequences are not portable to C#: cross-language checks must be statistical (ADR-011). Python guarantees the stream of `random()` across versions but not of `normalvariate`.
+
+### ADR-011: Statistical tolerance for Monte Carlo tests and shared cases
+
+- **Status**: Accepted
+- **Phase**: 3
+- **Context**: a Monte Carlo price is random; comparing it to the analytical price with a fixed absolute tolerance either fails by chance or is so loose it proves nothing. Seeds do not give the same draws in Python and C#.
+- **Decision**: the check is |MC − reference| ≤ k · SE with k = 4, using the standard error reported by the same run; the reference is always analytical. Shared cases use the tolerance type `standard_errors` in `tests/shared/monte_carlo_cases.json`, plus `absolute` for deterministic cases (SE = 0). Tests also bound the SE itself, so a huge error bar cannot make them pass.
+- **Alternatives**: "reference inside the 95 % interval" (k = 1.96: one miss in twenty runs for a correct code, so a grid of checks would depend on the seed); a fixed absolute tolerance (scale-dependent, not tied to N); comparing to a stored Python MC output (circular, and not portable to C#).
+- **Consequences**: a correct implementation fails a single check with probability about 6.3e-5; a bias of a few SE is detected. The rule needs enough paths for the CLT to apply (100 000 in the tests), and it cannot detect a bias smaller than about 4 SE.

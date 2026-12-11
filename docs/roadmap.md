@@ -59,7 +59,9 @@ The project is delivered in six phases, one at a time. A phase is done only when
 
 ---
 
-## Phase 3: Python, European Monte Carlo
+## Phase 3: Python, European Monte Carlo ✅ (67 tests passing in total; owner oral validation pending)
+
+> **Status**: code, tests and documentation delivered; the full suite (`PYTHONPATH=python python3 -m unittest discover -s python/tests` from the repository root) was run and passes: 67 tests, of which 26 are new in Phase 3. Exit criteria, as measured (details in [theory.md](theory.md#4-monte-carlo-phase-3)): the Black-Scholes price lies within 4 standard errors of the Monte Carlo price on a 7-case grid, plain and antithetic, at 100 000 paths (ADR-011 explains why 4 SE rather than the 95 % interval); antithetic variates give a variance ratio of about 0.50 on the reference call (0.25 to 0.80 across the grid); SE·√N stays between 14.7 and 15.2 from 1 000 to 256 000 paths; tests are seeded and deterministic. Done **subject to** the owner validating the oral exit criterion.
 
 **Scope**
 - Monte Carlo pricer for European options under geometric Brownian motion.

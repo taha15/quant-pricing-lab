@@ -12,7 +12,7 @@ The code aims to be readable and easy to explain rather than clever, and each pr
 |-------|-------|--------|
 | 1 | Project skeleton and scoping documentation | ✅ Done |
 | 2 | Python: Black-Scholes, analytical Greeks, implied volatility | ✅ Done (41 tests passing; owner oral validation pending) |
-| 3 | Python: European Monte Carlo with antithetic variates and standard error | 🗓️ Planned |
+| 3 | Python: European Monte Carlo with antithetic variates and standard error | ✅ Done (67 tests passing in total; owner oral validation pending) |
 | 4 | Rates: simple yield curve, European swaption (Black), Hull-White 1-factor, Bermudan swaption (if scope allows) | 🗓️ Planned |
 | 5 | C# port: same API, same test cases, Python/C# cross-validation, benchmarks | 🗓️ Planned |
 | 6 | Final documentation and interview guide | 🗓️ Planned |
@@ -38,17 +38,20 @@ quant-pricing-lab/
 │   │   ├── __init__.py       # Public exports
 │   │   ├── black_scholes.py  # Black-Scholes price and shared helpers
 │   │   ├── greeks.py         # Analytical Greeks
-│   │   └── implied_vol.py    # Implied volatility solver
+│   │   ├── implied_vol.py    # Implied volatility solver
+│   │   └── monte_carlo.py    # European Monte Carlo (antithetic, standard error)
 │   └── tests/                # unittest suites
 ├── csharp/
 │   └── README.md             # C# port plan
 ├── examples/
 │   ├── README.md             # Examples per phase
-│   └── black_scholes_example.py
+│   ├── black_scholes_example.py
+│   └── monte_carlo_example.py
 └── tests/
     └── shared/
         ├── README.md         # Shared Python/C# test case format
-        └── black_scholes_cases.json
+        ├── black_scholes_cases.json
+        └── monte_carlo_cases.json
 ```
 
 ## Principles
@@ -61,30 +64,37 @@ quant-pricing-lab/
 
 ## How to run
 
-### Python (Phase 2)
+### Python (Phases 2 and 3)
 
 Requirements: Python 3.9 or later. No third-party package is needed: the library and its tests use the standard library only.
 
-From the folder that contains `quant-pricing-lab/`:
+From the repository root (the folder that contains `python/`, `docs/`, `examples/`):
 
 ```bash
-# Run the whole test suite
-PYTHONPATH=quant-pricing-lab/python python3 -m unittest discover -s quant-pricing-lab/python/tests -v
+# Run the whole test suite (67 tests, about 3 seconds)
+PYTHONPATH=python python3 -m unittest discover -s python/tests -v
 
-# Run the example (prices, Greeks, put-call parity, implied volatility)
-python3 quant-pricing-lab/examples/black_scholes_example.py
+# Black-Scholes example (prices, Greeks, put-call parity, implied volatility)
+python3 examples/black_scholes_example.py
+
+# Monte Carlo example (MC vs Black-Scholes, standard error, 95 % interval, convergence table)
+python3 examples/monte_carlo_example.py
 ```
 
 Minimal usage:
 
 ```python
-from quant_pricing import price, delta, vega, implied_volatility
+from quant_pricing import price, implied_volatility, monte_carlo_price
 
 call = price(100.0, 100.0, 0.05, 0.0, 0.20, 1.0, "call")   # S, K, r, q, sigma, T, type
 vol = implied_volatility(call, 100.0, 100.0, 0.05, 0.0, 1.0, "call")
+
+mc = monte_carlo_price(100.0, 100.0, 0.05, 0.0, 0.20, 1.0, "call",
+                       num_paths=100_000, seed=42, antithetic=True)
+print(mc.price, mc.standard_error, mc.confidence_interval)
 ```
 
-Conventions: rates, dividend yields and volatilities as decimals, time in years; vega per unit of volatility, theta per year (∂V/∂t), rho per unit of rate. See [python/README.md](python/README.md) and [docs/theory.md](docs/theory.md).
+Conventions: rates, dividend yields and volatilities as decimals, time in years; vega per unit of volatility, theta per year (∂V/∂t), rho per unit of rate. Monte Carlo settings are keyword-only and the seed is mandatory. See [python/README.md](python/README.md) and [docs/theory.md](docs/theory.md).
 
 ### C# (Phase 5)
 
