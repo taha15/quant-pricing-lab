@@ -2,6 +2,8 @@
 
 The project is delivered in six phases, one at a time. A phase is done only when all of its exit criteria are met and the owner has validated it.
 
+**Status at v1.0.0**: all six phases are delivered (code, tests, documentation). Python: 130 tests pass; C#: 102 tests pass. Two items remain with the owner: the oral validation of every phase, run in one session with [oral-validation.md](oral-validation.md), and adding the CI workflow (ADR-022). Version history: [CHANGELOG.md](../CHANGELOG.md).
+
 **Oral exit criterion (applies to every phase).** The owner can explain each module of the phase **as a whole, code included**, out loud in 2 minutes, without rereading the code: its purpose and place in the project, its inputs, outputs and conventions, its code structure and dependencies, its algorithm when there is one, the design choices and rejected alternatives, its error handling and edge cases, what its tests prove and do not prove, and its known limits. The algorithm is one part of this explanation, not the whole of it. **A phase is not done until this criterion is met**, even if all tests pass. The material for this explanation lives in [interview-guide.md](interview-guide.md) (module walkthrough), [theory.md](theory.md) (maths) and the decision log in [architecture.md](architecture.md).
 
 ---
@@ -29,7 +31,7 @@ The project is delivered in six phases, one at a time. A phase is done only when
 
 ## Phase 2: Python, Black-Scholes, analytical Greeks, implied volatility ✅ (41 tests passing; owner oral validation pending)
 
-> **Status**: code, tests and documentation delivered. Marked done **subject to** the test suite passing when run by the reviewer (`PYTHONPATH=quant-pricing-lab/python python3 -m unittest discover -s quant-pricing-lab/python/tests` from the repository root) and to the owner validating the oral exit criterion. The tests had not been executed at the time of writing.
+> **Status**: code, tests and documentation delivered; the suite was run and passes (41 tests at the end of Phase 2; 130 in total at v1.0.0). Done **subject to** the owner validating the oral exit criterion.
 
 **Scope**
 - European call/put pricing under Black-Scholes, with a continuous dividend yield.
@@ -146,12 +148,14 @@ The project is delivered in six phases, one at a time. A phase is done only when
 
 ---
 
-## Phase 6: Final documentation and interview guide
+## Phase 6: Final documentation and interview guide ✅ (v1.0.0; owner oral validation pending)
+
+**Status**: documentation-only phase, no pricing code changed (ADR-023). README rewritten with verified results and their sources; `theory.md`, `architecture.md` and `interview-guide.md` completed (Phase 1 section, 2-minute walkthrough per module, pitfalls per phase, project-level answers); new [oral-validation.md](oral-validation.md) for the final oral exam; `CHANGELOG.md`; version 1.0.0 in both languages. Consistency check: both test suites, the three examples and the cross-validation script were re-run and pass; internal Markdown links checked; no orphan TODO; no secret. Exit criteria as measured: every documentation TODO is resolved or explicitly deferred (Bermudan, ADR-015; CI, ADR-022); the examples run from the repository root as the README says; the interview guide covers every phase. Done **subject to** the owner passing [oral-validation.md](oral-validation.md).
 
 **Scope**
-- Complete `theory.md`, `architecture.md` and `interview-guide.md`.
+- Complete `theory.md`, `architecture.md` and `interview-guide.md`; write the oral validation guide (`oral-validation.md`) and the changelog.
 - Final README with How to run, examples and results.
-- Review of the code for readability.
+- Review of the code for readability and of the whole repository for consistency (versions, links, run commands); version 1.0.0.
 
 **Exit criteria**
 - Every TODO in the documentation is resolved or explicitly deferred.

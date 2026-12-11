@@ -9,7 +9,7 @@ Test groups and the property each one establishes:
 - Invalid inputs: explicit TypeError / ValueError.
 
 Run from the repository root:
-    PYTHONPATH=quant-pricing-lab/python python3 -m unittest discover -s quant-pricing-lab/python/tests
+    PYTHONPATH=python python3 -m unittest discover -s python/tests
 """
 
 import math

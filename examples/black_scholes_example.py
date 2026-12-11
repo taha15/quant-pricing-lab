@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 # Make the package importable without installing it:
-# examples/ -> quant-pricing-lab/ -> python/
+# examples/ -> repository root -> python/
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python"))
 
 from quant_pricing import (  # noqa: E402  (import after the sys.path change)

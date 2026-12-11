@@ -199,7 +199,7 @@ Output of `python3 scripts/cross_validate.py` on 2026-12-11 (Python 3.12.3, .NET
 
 Overall: all cases agree
 
-Reading: 48 of the 52 closed-form outputs are bit-identical; the other four differ by 1.0e-16 to 7.1e-15 (different `exp`/`log`/erf code and summation order). Monte Carlo prices differ because the random streams differ; the difference is measured in combined standard errors and stays within ±2, and each language passes its own 4-SE check against the analytical price.
+Reading: 48 of the 52 closed-form outputs are bit-identical; the other four differ by 1.4e-17 to 7.1e-15 (different `exp`/`log`/erf code and summation order). Monte Carlo prices differ because the random streams differ; the difference is measured in combined standard errors and stays within ±2, and each language passes its own 4-SE check against the analytical price.
 
 ## Continuous integration (to be added by the owner)
 

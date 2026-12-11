@@ -20,12 +20,12 @@ python3 examples/rates_example.py
 
 No installation is needed: the scripts add `python/` to the import path themselves.
 
-## Planned
+## Possible extensions
 
-| Phase | Planned example |
-|-------|-----------------|
-| 2 (optional) | Plot the Greeks as a function of spot (would need a plotting library, not added in Phase 2) |
-| 4 | Build a yield curve and display discount factors and forward rates |
-| 4 | Price a European swaption with Black and with Hull-White |
-| 4 | Bermudan vs European swaption (if in scope) |
-| 5 | Same example run in Python and C#, side-by-side results and timings |
+All the examples planned during the phases are delivered: the yield curve and the Black vs Hull-White swaption comparison are in `rates_example.py`, and the Python vs C# comparison is done by `scripts/cross_validate.py` and the benchmark programs (see the main [README](../README.md)). Not done, and listed as extensions:
+
+| Idea | Why it is not in v1.0.0 |
+|------|-------------------------|
+| Plot the Greeks as a function of spot | Would need a plotting library; the project uses the standard library only |
+| Bermudan vs European swaption | Bermudan swaptions are deferred (ADR-015 in [docs/architecture.md](../docs/architecture.md)) |
+| A C# examples project | The C# usage is shown in [csharp/README.md](../csharp/README.md); the console test runner and the benchmarks already exercise the whole API |

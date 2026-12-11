@@ -1,6 +1,6 @@
 # Python package: `quant_pricing`
 
-Reference implementation of the lab (version 0.5.0). The C# port (Phase 5, [csharp/README.md](../csharp/README.md)) mirrors this API, and `scripts/cross_validate.py` compares the two on the shared cases.
+Reference implementation of the lab (version 1.0.0). The C# port (Phase 5, [csharp/README.md](../csharp/README.md)) mirrors this API, and `scripts/cross_validate.py` compares the two on the shared cases.
 
 ## Package layout
 
@@ -106,7 +106,7 @@ From the repository root (130 tests, about 6 seconds):
 PYTHONPATH=python python3 -m unittest discover -s python/tests -v
 ```
 
-From inside `quant-pricing-lab/python/`:
+From inside `python/`:
 
 ```bash
 python3 -m unittest discover -s tests -v
