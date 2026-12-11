@@ -1,6 +1,6 @@
 # Architecture
 
-> Status: planned design (Phase 1). Module names may change during implementation. This document will be updated to match what is actually built.
+> Status: Phase 2 modules (`black_scholes`, `greeks`, `implied_vol`) are implemented; later modules are still planned and their names may change. This document is updated to match what is actually built.
 
 ## Design goals
 
@@ -22,21 +22,31 @@ For each module, this document should let the owner answer the structural part o
 ## Conventions shared by all modules
 
 - Units: rates and volatilities as decimals (0.05, not 5), time in years, prices in the currency of the underlying.
-- Inputs are validated at the public API boundary; internal helpers assume valid inputs. The exact policy (exceptions raised, messages) is defined in Phase 2 and recorded in the decision log.
+- Inputs are validated at the public API boundary; internal helpers assume valid inputs. Policy (ADR-006): `TypeError` for a non-numeric input, `ValueError` with an explicit message for a value outside its domain, and a dedicated exception (`ImpliedVolatilityError`) for numerical failures.
 - Pure functions: no global state, no hidden caching; randomness only through an explicit seed or generator argument.
 - Dependencies are kept minimal and each one is justified (for example the normal CDF); a core algorithm is never delegated to a library the owner cannot describe.
 
-## Planned Python modules (`python/quant_pricing/`)
+## Python modules (`python/quant_pricing/`)
 
-| Module | Phase | Responsibility |
-|--------|-------|----------------|
-| `black_scholes.py` | 2 | European call/put prices under Black-Scholes |
-| `greeks.py` | 2 | Analytical Greeks (Delta, Gamma, Vega, Theta, Rho) |
-| `implied_vol.py` | 2 | Implied volatility solver |
-| `monte_carlo.py` | 3 | GBM path simulation, European MC pricer, antithetic variates, standard error |
-| `rates/curve.py` | 4 | Yield curve: discount factors, zero and forward rates, interpolation |
-| `rates/swaption_black.py` | 4 | European swaption under the Black model |
-| `rates/hull_white.py` | 4 | Hull-White 1F: bond prices, European swaption, Bermudan (if in scope) |
+| Module | Phase | Status | Responsibility |
+|--------|-------|--------|----------------|
+| `black_scholes.py` | 2 | Implemented | `price`; shared helpers: validation, `norm_cdf`/`norm_pdf`, `d1_d2`, discounting, `is_deterministic` |
+| `greeks.py` | 2 | Implemented | Analytical `delta`, `gamma`, `vega`, `theta`, `rho` (same signature as `price`) |
+| `implied_vol.py` | 2 | Implemented | `implied_volatility`, `arbitrage_bounds`, `ImpliedVolatilityError` |
+| `monte_carlo.py` | 3 | Planned | GBM path simulation, European MC pricer, antithetic variates, standard error |
+| `rates/curve.py` | 4 | Planned | Yield curve: discount factors, zero and forward rates, interpolation |
+| `rates/swaption_black.py` | 4 | Planned | European swaption under the Black model |
+| `rates/hull_white.py` | 4 | Planned | Hull-White 1F: bond prices, European swaption, Bermudan (if in scope) |
+
+Phase 2 dependency graph (standard library only):
+
+```
+black_scholes.py  ◄──  greeks.py
+       ▲                   ▲
+       └──── implied_vol.py┘   (uses price() and vega())
+```
+
+Tests live in `python/tests/` and use `unittest` (ADR-007). `test_shared_cases.py` runs the shared JSON cases of `tests/shared/black_scholes_cases.json`.
 
 ## Planned C# projects (`csharp/`)
 
@@ -67,7 +77,7 @@ Naming follows each language's conventions: `black_scholes_price` in Python beco
           (inputs + reference outputs + tolerance + source)
                  │                    │
                  ▼                    ▼
-        Python (pytest)        C# (dotnet test)
+       Python (unittest)       C# (dotnet test)
                  │                    │
                  └──────► compare ◄───┘
                    within documented tolerance
@@ -118,3 +128,48 @@ Entries are never deleted. When a decision is reversed, the old entry is marked 
 - **Decision**: store inputs, expected outputs, tolerance and source of each case in `tests/shared/*.json`, consumed by both test suites.
 - **Alternatives**: separate hard-coded tests in each language (risk of drift between suites); comparing Python against C# only (a shared error would go unnoticed).
 - **Consequences**: every reference value needs a cited source; Monte Carlo cases need a statistical check instead of an exact comparison.
+
+### ADR-003: Normal CDF via `math.erf`
+
+- **Status**: Accepted
+- **Phase**: 2
+- **Context**: every price and Greek needs the standard normal CDF N(x). The project rules allow a library call for a building block if the choice is documented, and Phase 2 uses the standard library only.
+- **Decision**: N(x) = 0.5 · (1 + `math.erf`(x / √2)), in `black_scholes.norm_cdf`; the density φ(x) is written out explicitly.
+- **Alternatives**: `scipy.stats.norm.cdf` (accurate but a heavy dependency for one line); a hand-written rational approximation such as Abramowitz-Stegun 26.2.17 (about 7.5e-8 absolute error, magic coefficients hard to defend); `0.5 · math.erfc(−x / √2)` (same cost, better relative precision in the far left tail).
+- **Consequences**: no dependency, double-precision absolute accuracy, a one-line formula that can be derived in an interview. Relative precision is lost for x below about −8 (N returns 0 below about −8.3), which limits the inversion of extremely small OTM prices; switching to `erfc` is a one-line extension. The C# port must pick its own `erf` (none in the .NET base library) and document it.
+
+### ADR-004: Implied volatility by Newton-Raphson with a bisection fallback
+
+- **Status**: Accepted
+- **Phase**: 2
+- **Context**: implied volatility has no closed form. The price is strictly increasing in σ for T > 0, so a unique root exists exactly when the price lies strictly inside the no-arbitrage bounds. Pure Newton is fast but fails when vega is small (deep ITM/OTM, short expiry).
+- **Decision**: check the no-arbitrage bounds first (`ValueError` outside), build a bracket [0, high] by doubling high from 1.0 (limit 1000), then iterate Newton steps with the analytical vega, replacing any step that leaves the bracket (or any step with vega = 0) by a bisection step. Stop when one step moves σ by at most `volatility_tolerance` (default 1e-10); raise `ImpliedVolatilityError` after `max_iterations` (default 100).
+- **Alternatives**: pure Newton (can diverge or go negative); pure bisection (robust but linear, about 34 iterations for 1e-10); Brent's method (robust, superlinear, but longer to explain); SciPy `brentq` (dependency hiding the core algorithm); Jäckel's "Let's Be Rational" (production standard, too intricate for this project); a price-based stopping rule (scale-dependent, meaningless for tiny prices).
+- **Consequences**: quadratic convergence in normal cases, guaranteed progress in hard cases, never a negative volatility; the code is about forty lines and can be explained step by step. Each iteration costs one price and one vega evaluation. The function returns only the volatility (no iteration diagnostics).
+
+### ADR-005: Greek conventions: raw derivatives, one function per Greek
+
+- **Status**: Accepted
+- **Phase**: 2
+- **Context**: desks quote vega per volatility point, theta per day and rho per 1 %, but conventions differ (calendar vs trading days, sign of theta). The Greeks must also be checked against finite differences and ported to C#.
+- **Decision**: return raw partial derivatives: delta ∂V/∂S, gamma ∂²V/∂S², vega ∂V/∂σ per unit of volatility, theta ∂V/∂t = −∂V/∂T per year, rho ∂V/∂r per unit of rate. One public function per Greek, each with exactly the same signature as `price` (gamma and vega accept `option_type` even though it does not change their value). In the deterministic case (σ√T = 0) return the derivatives of the deterministic price off the kink and raise `ValueError` at the kink.
+- **Alternatives**: market display units (more convenient for traders, but ambiguous and harder to test); a single function returning all Greeks in a dict or dataclass (shares d1/d2, but a second API shape to explain and port); a convention such as delta = 0.5 at the kink (silently returns a number for an undefined derivative).
+- **Consequences**: unambiguous values directly comparable to finite differences and to textbook formulas; trivial mapping to the JSON cases and to C#. Callers must rescale for display. Computing all five Greeks recomputes d1/d2 five times (negligible at this scale).
+
+### ADR-006: Input validation and error policy
+
+- **Status**: Accepted
+- **Phase**: 2
+- **Context**: the functions are pure and called with raw numbers; bad inputs (negative volatility, NaN, wrong option type) must fail loudly instead of producing a number.
+- **Decision**: validate at each public function, in shared helpers of `black_scholes.py`. `TypeError` for a non-number (including `bool`); `ValueError` with the offending value for NaN/∞, spot ≤ 0, strike ≤ 0, volatility < 0, expiry < 0, unknown option type, invalid solver settings, expiry 0 or out-of-bounds prices in the implied-volatility solver; `ImpliedVolatilityError` (a `RuntimeError`) for numerical failure. Rates and dividend yields may be negative. Expiry 0 and volatility 0 are valid for pricing and handled explicitly.
+- **Alternatives**: returning NaN (silent failure propagates through a book); assertions (can be disabled with `-O`); validating only in internal helpers (validation scattered, duplicated messages).
+- **Consequences**: clear errors at the boundary; validation is repeated when one public function calls another (the solver calls `price` and `vega` at each iteration), a small cost accepted for simplicity.
+
+### ADR-007: `unittest` instead of `pytest` for Phase 2
+
+- **Status**: Accepted
+- **Phase**: 2
+- **Context**: `CLAUDE.md` names `pytest`, but it is not installed in the environment used for Phase 2, and the phase is restricted to the standard library.
+- **Decision**: write the tests with the standard-library `unittest` module (`subTest` for grids). They are discovered by `python3 -m unittest discover`; `pytest` can also run `unittest` test cases unchanged if it is installed later.
+- **Alternatives**: `pytest` (nicer parametrisation and assertion messages, but an extra dependency not available here).
+- **Consequences**: zero dependencies to run the tests; slightly more verbose assertions. The roadmap's Phase 2 exit criterion now says `unittest`; `CLAUDE.md` still names `pytest` and is left for the owner to update.

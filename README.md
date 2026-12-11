@@ -11,7 +11,7 @@ The code aims to be readable and easy to explain rather than clever, and each pr
 | Phase | Scope | Status |
 |-------|-------|--------|
 | 1 | Project skeleton and scoping documentation | ✅ Done |
-| 2 | Python: Black-Scholes, analytical Greeks, implied volatility | 🗓️ Planned |
+| 2 | Python: Black-Scholes, analytical Greeks, implied volatility | ✅ Done (41 tests passing; owner oral validation pending) |
 | 3 | Python: European Monte Carlo with antithetic variates and standard error | 🗓️ Planned |
 | 4 | Rates: simple yield curve, European swaption (Black), Hull-White 1-factor, Bermudan swaption (if scope allows) | 🗓️ Planned |
 | 5 | C# port: same API, same test cases, Python/C# cross-validation, benchmarks | 🗓️ Planned |
@@ -33,16 +33,22 @@ quant-pricing-lab/
 │   ├── architecture.md       # Python and C# modules, data flow, cross-validation
 │   └── interview-guide.md    # Interview questions and answers per phase
 ├── python/
-│   ├── README.md             # Python package plan
-│   └── quant_pricing/        # Python package
-│       └── __init__.py
+│   ├── README.md             # Python package: layout, tests, examples
+│   ├── quant_pricing/        # Python package
+│   │   ├── __init__.py       # Public exports
+│   │   ├── black_scholes.py  # Black-Scholes price and shared helpers
+│   │   ├── greeks.py         # Analytical Greeks
+│   │   └── implied_vol.py    # Implied volatility solver
+│   └── tests/                # unittest suites
 ├── csharp/
 │   └── README.md             # C# port plan
 ├── examples/
-│   └── README.md             # Planned examples per phase
+│   ├── README.md             # Examples per phase
+│   └── black_scholes_example.py
 └── tests/
     └── shared/
-        └── README.md         # Shared Python/C# test cases (JSON)
+        ├── README.md         # Shared Python/C# test case format
+        └── black_scholes_cases.json
 ```
 
 ## Principles
@@ -55,7 +61,34 @@ quant-pricing-lab/
 
 ## How to run
 
-> _To be completed in Phase 2 (Python) and Phase 5 (C#)._
+### Python (Phase 2)
+
+Requirements: Python 3.9 or later. No third-party package is needed: the library and its tests use the standard library only.
+
+From the folder that contains `quant-pricing-lab/`:
+
+```bash
+# Run the whole test suite
+PYTHONPATH=quant-pricing-lab/python python3 -m unittest discover -s quant-pricing-lab/python/tests -v
+
+# Run the example (prices, Greeks, put-call parity, implied volatility)
+python3 quant-pricing-lab/examples/black_scholes_example.py
+```
+
+Minimal usage:
+
+```python
+from quant_pricing import price, delta, vega, implied_volatility
+
+call = price(100.0, 100.0, 0.05, 0.0, 0.20, 1.0, "call")   # S, K, r, q, sigma, T, type
+vol = implied_volatility(call, 100.0, 100.0, 0.05, 0.0, 1.0, "call")
+```
+
+Conventions: rates, dividend yields and volatilities as decimals, time in years; vega per unit of volatility, theta per year (∂V/∂t), rho per unit of rate. See [python/README.md](python/README.md) and [docs/theory.md](docs/theory.md).
+
+### C# (Phase 5)
+
+> _To be completed in Phase 5._
 
 ## License
 
