@@ -233,32 +233,114 @@ In the order of the code:
 
 ## 4. Monte Carlo (Phase 3)
 
+Code: [`python/quant_pricing/monte_carlo.py`](../python/quant_pricing/monte_carlo.py), public functions `monte_carlo_price(spot, strike, rate, dividend_yield, volatility, expiry, option_type, *, num_paths, seed, antithetic=False)` and `convergence_study(..., *, path_counts, seed, antithetic=False)`.
+
+Notation as in section 1; N is the number of simulated paths, n the number of independent samples (n = N, or N/2 with antithetic variates), Z a standard normal draw.
+
 ### Assumptions
-_TODO (Phase 3)._
+- Same model as section 1: under the risk-neutral measure, dS = (r − q) S dt + σ S dW with constant r, q, σ.
+- European payoff: it depends only on S_T, not on the path, so only the terminal spot needs to be simulated.
+- The pseudo-random generator produces draws that behave like independent standard normals (Mersenne Twister, see Numerical choices).
+- The payoff has a finite variance (true for calls and puts under GBM), so the central limit theorem applies.
 
 ### Formulas
-_TODO (Phase 3): GBM simulation, estimator, standard error, antithetic variates._
+
+**Risk-neutral pricing.** The price is a discounted expectation:
+
+    V = e^{−rT} E[ payoff(S_T) ],   payoff = max(S_T − K, 0) (call) or max(K − S_T, 0) (put)
+
+**Exact GBM solution.** Itô's lemma on ln S gives d ln S = (r − q − σ²/2) dt + σ dW, which integrates exactly:
+
+    S_T = S exp( (r − q − σ²/2) T + σ √T Z ),   Z ~ N(0, 1)
+
+The −σ²/2 term (the Itô correction) makes E[S_T] = S e^{(r−q)T}, the forward: without it the simulated forward would be too high by a factor e^{σ²T/2}.
+
+**Estimator.** With independent samples X_1 … X_n of the payoff:
+
+    price          = e^{−rT} · (1/n) Σ X_i
+    s²             = (1/(n−1)) Σ (X_i − mean)²          (unbiased sample variance)
+    standard error = e^{−rT} · s / √n
+    95 % interval  = price ± 1.959964 · standard error   (1.959964 = N^{-1}(0.975))
+
+**Antithetic variates.** Each draw Z is used twice, with Z and −Z (both are N(0, 1)), and the sample is the pair average Y = ½ [f(Z) + f(−Z)]. Then
+
+    Var(Y) = ½ [ Var f(Z) + Cov(f(Z), f(−Z)) ]
+
+Two independent plain samples cost the same two payoff evaluations and have an average of variance ½ Var f(Z). So antithetic variates reduce the variance **exactly when Cov(f(Z), f(−Z)) < 0**, which is guaranteed when f is monotone in Z (call and put payoffs are). They make things worse when f is symmetric in Z (for example a payoff close to an even function of Z, such as a straddle near the money), because the covariance is then positive.
 
 ### Intuition
-_TODO (Phase 3)._
+- **Law of large numbers**: the average of many independent payoffs converges to their expectation, so the discounted average converges to the price.
+- **Central limit theorem**: for large n the error of the average is approximately normal with standard deviation σ_payoff / √n. This is what the standard error estimates, and why the 95 % interval is ±1.96 standard errors.
+- **1/√N**: to divide the error by 10 you need 100 times more paths. This slow rate is the price of a method whose error does not depend on the dimension of the problem, which is why Monte Carlo wins for path-dependent and multi-asset products, not for a single European option that has a closed form.
+- **Antithetic**: if Z gives a high payoff, −Z gives a low one; averaging the two cancels part of the noise. It also forces the sample of Z to be perfectly symmetric, so the mean of the draws is exactly 0.
+- **Here the closed form exists**: the Monte Carlo pricer is a learning tool and a validation of the method against Black-Scholes, before it is used on products without a closed form.
 
 ### Computation
-_TODO (Phase 3): seeded generator, normal draws, terminal spot, payoff, discounted mean, standard error and confidence interval, antithetic pairing._
+In the order of the code:
+1. `validate_market_inputs`, `validate_volatility` (shared with `price`) and `validate_simulation_settings` (num_paths, seed, antithetic).
+2. n = N/2 with antithetic variates, otherwise n = N.
+3. If σ√T == 0 (`is_deterministic`): return the exact deterministic price from `black_scholes.price`, standard error 0, interval reduced to one point; no random number is drawn.
+4. Create a private generator `random.Random(seed)`.
+5. `simulate_samples`: compute drift = (r − q − σ²/2)T and diffusion = σ√T once, then for each of the n samples draw Z with `normalvariate(0, 1)`, compute S_T = S exp(drift + diffusion · Z) and the payoff; with antithetic variates also compute the payoff at −Z and keep the pair average.
+6. `mean_and_standard_error`: mean, then sample variance in a second pass, standard error s/√n.
+7. Discount the mean and the standard error by e^{−rT}; interval = price ± Z_95 · standard error.
+
+`convergence_study` calls step 1 to 7 for each N with the same seed and compares each result with `price`.
 
 ### Numerical choices
-_TODO (Phase 3): random number generator and seeding, exact GBM solution vs time stepping, standard error computed on antithetic pair averages, vectorisation and batching._
+- **Random number generator**: `random.Random(seed)`, a private instance of the standard-library Mersenne Twister (period 2^19937 − 1, the default generator of Python). A private instance makes the result depend only on the arguments: the global `random` state is neither read nor changed (tested). The seed is a required, keyword-only `int`: forgetting it is an error rather than a silently non-reproducible price.
+- **Normal draws**: `Random.normalvariate(0, 1)`, which is stateless between calls (Kinderman-Monahan ratio-of-uniforms method). `Random.gauss` was not used: it generates draws in pairs (Box-Muller) and caches the second one, which is harder to reason about for reproducibility and not thread-safe. Writing Box-Muller by hand was not needed since the standard library provides an exact normal sampler.
+- **Exact simulation, no time stepping**: for a European payoff, one step with the exact solution gives exact samples of S_T, so the only error is the statistical error. An Euler scheme S_{t+Δt} = S_t (1 + (r − q)Δt + σ√Δt Z) would add a discretisation bias (it is not log-normal, and can even go negative), cost one draw per step, and introduce a second parameter (the number of steps) to choose and justify. Rejected; it becomes necessary only for models without an exact solution (local or stochastic volatility).
+- **Standard error with antithetic variates**: computed on the n = N/2 pair averages, which are independent, never on the N payoffs. Treating the N payoffs as independent would understate the variance of a negatively-correlated pair and report a wrong error.
+- **Fair comparison**: `num_paths` counts payoff evaluations in both modes, so plain and antithetic runs with the same N have the same cost in payoffs (the antithetic run makes half as many normal draws, which is why it is also faster: measured 0.07 s vs 0.10 s for 100 000 paths on the reference call, AMD EPYC, Python 3.12).
+- **Two-pass variance with `math.fsum`**: the one-pass formula E[X²] − E[X]² cancels catastrophically when the mean is large compared with the spread (deep ITM options); the two-pass version does not. `fsum` sums without accumulated rounding. The `statistics.variance` function was not used because it computes with exact fractions and is very slow on 10^5 floats.
+- **Scalar loop, all samples kept in a list**: memory O(n), about 3 MB per 100 000 samples, simple and fast enough for this phase. A NumPy version would be vectorised (much faster) but adds a dependency; a streaming (Welford) variance would use O(1) memory but is one more algorithm to explain.
+- **Z_95 = 1.959963984540054** is a named constant, checked in the tests against `statistics.NormalDist().inv_cdf(0.975)`.
 
 ### Edge cases
-_TODO (Phase 3): very small number of paths, deep OTM payoffs (few non-zero paths), expiry close to zero._
+- **Expiry 0 or volatility 0 (σ√T = 0)**: S_T is deterministic, every path would give the same payoff, the sample variance would be 0. The code returns the exact price of `black_scholes.price` (intrinsic value at T = 0, discounted forward payoff at σ = 0) with standard error 0 and a one-point interval, without drawing random numbers. Simulation settings are still validated so that bad settings never pass silently.
+- **Very small σ√T > 0**: goes through the simulation; the spread of S_T is tiny and the estimate is close to the deterministic price (tested with σ = 1e-6).
+- **Few paths**: N ≥ 2 (N ≥ 4 and even with antithetic variates) so that the sample variance (division by n − 1) exists. With small n the standard error itself is noisy and the normal approximation of the interval is poor: the interval is only meaningful for large n.
+- **Deep OTM (rare events)**: if no path ends in the money, the estimate and its standard error are both 0, while the true price is positive. The standard error cannot see events that were never sampled. Tested with K = 250, S = 100, σ = 20 %, T = 1 (ITM probability about 5e-6, Black-Scholes price about 4.8e-5) and 1 000 paths. The cure is importance sampling.
+- **Deep ITM**: the payoff is almost linear in S_T; no numerical issue (two-pass variance).
+- **Odd N with antithetic variates**: rejected with `ValueError` rather than silently dropping one path.
+
+### Measured convergence
+Measured with `examples/monte_carlo_example.py` (reference call S = K = 100, r = 5 %, q = 0, σ = 20 %, T = 1; Black-Scholes 10.4506; seed 2024; each row reuses the draws of the previous one and adds new ones):
+
+| N | Plain price | Plain SE | Plain error / SE | Antithetic price | Antithetic SE | Antithetic error / SE |
+|---|------------|----------|------------------|------------------|---------------|-----------------------|
+| 1 000 | 11.4255 | 0.4817 | +2.02 | 10.7467 | 0.3275 | +0.90 |
+| 4 000 | 10.9359 | 0.2371 | +2.05 | 10.6071 | 0.1633 | +0.96 |
+| 16 000 | 10.6493 | 0.1178 | +1.69 | 10.5126 | 0.0830 | +0.75 |
+| 64 000 | 10.5117 | 0.0585 | +1.05 | 10.4832 | 0.0415 | +0.79 |
+| 256 000 | 10.4540 | 0.0291 | +0.12 | 10.4543 | 0.0205 | +0.18 |
+
+- SE · √N stays between 14.7 and 15.2 (plain) and 10.3 and 10.5 (antithetic): the standard error falls like 1/√N.
+- The antithetic SE is about 0.70 times the plain SE, a **variance ratio of about 0.50** for the same number of payoff evaluations.
+- At N = 1 000 and 4 000 the plain estimate is about 2 SE away, just outside the 95 % interval: this is expected to happen for one run in twenty, and the rows are not independent (they share their first draws), so one unlucky start shows on several rows. It vanishes as N grows.
+- On the test grid (100 000 paths, seed 42) the variance ratio ranges from about 0.25 (ITM call of Hull's example) to about 0.80 (OTM put of the same example): the gain is largest when the payoff is close to linear in Z and smallest when most paths pay 0.
 
 ### Alternatives considered
-_TODO (Phase 3): control variates, quasi-random sequences, importance sampling._
+- **Euler time stepping**: rejected (see Numerical choices): bias and extra cost for no benefit on a European payoff.
+- **Control variates**: use a correlated quantity with a known mean, for example the discounted S_T (mean S e^{−qT}) or the Black-Scholes price of a similar option, and correct the estimate by β times its observed error. Often a larger reduction than antithetics for vanilla options, but needs the estimation of β and is pointless here where the closed form is already known. Natural extension for path-dependent products (e.g. an arithmetic Asian option with the geometric Asian as control).
+- **Quasi-Monte Carlo** (Sobol, Halton sequences): deterministic low-discrepancy points, error close to O(1/N) instead of O(1/√N) for smooth integrands. But the standard error formula no longer applies (the points are not independent); one needs randomised QMC to get an error estimate, and a Sobol generator with direction numbers is not in the standard library. Extension.
+- **Importance sampling**: shift the distribution of Z towards the region where the payoff is non-zero and reweight by the likelihood ratio; the fix for deep OTM options. Extension.
+- **NumPy vectorisation**: faster by one to two orders of magnitude, but a dependency; deferred to the benchmark phase.
+- **Seeding through the global `random` module** (`random.seed`): rejected, it makes results depend on any other code that uses `random`.
 
 ### Limitations
-_TODO (Phase 3)._
+- Statistical error only decreases like 1/√N; for a vanilla European option the closed form is always better.
+- Plain Python loop: about 1 µs per payoff evaluation (100 000 paths in about 0.1 s measured above); too slow for production risk.
+- One-step simulation only works for path-independent payoffs under a model with an exact solution; barriers, Asians or local volatility need time stepping.
+- The reported confidence interval relies on the central limit theorem: unreliable for small N and for rare-event payoffs.
+- Results are reproducible for a given Python version; `random` guarantees the same sequence for `random()` across versions but documents no such guarantee for `normalvariate`, and the C# port will use a different generator (statistical agreement only).
 
 ### References
-_TODO (Phase 3)._
+- P. Glasserman (2003), *Monte Carlo Methods in Financial Engineering*, Springer: chapter 3 (exact simulation of GBM), section 4.2 (antithetic variates, including the monotonicity argument), section 4.1 (control variates), chapter 5 (quasi-Monte Carlo).
+- J. C. Hull, *Options, Futures, and Other Derivatives*: Monte Carlo simulation chapter (standard error, number of trials).
+- M. Matsumoto, T. Nishimura (1998), *Mersenne Twister*, ACM TOMACS 8(1); Python documentation of the `random` module.
+- Reference prices: section 1 (10.45058357 / 5.573526022 and Hull's examples).
 
 ---
 

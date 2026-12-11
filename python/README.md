@@ -11,7 +11,7 @@ python/
 │   ├── black_scholes.py     # Phase 2: price() and shared helpers (validation, normal CDF, d1/d2)
 │   ├── greeks.py            # Phase 2: delta, gamma, vega, theta, rho
 │   ├── implied_vol.py       # Phase 2: implied_volatility, arbitrage_bounds, ImpliedVolatilityError
-│   ├── monte_carlo.py       # Phase 3 (planned): European MC with antithetic variates
+│   ├── monte_carlo.py       # Phase 3: monte_carlo_price, convergence_study, result dataclasses
 │   └── rates/               # Phase 4 (planned)
 │       ├── curve.py
 │       ├── swaption_black.py
@@ -20,7 +20,9 @@ python/
     ├── test_black_scholes.py   # reference values, parity, bounds, edge cases, invalid inputs
     ├── test_greeks.py          # reference values, finite differences, deterministic case
     ├── test_implied_vol.py     # round-trips, poor initial guesses, bounds, errors
-    └── test_shared_cases.py    # runs ../../tests/shared/black_scholes_cases.json
+    ├── test_shared_cases.py    # runs ../../tests/shared/black_scholes_cases.json
+    ├── test_monte_carlo.py     # convergence to BS (4 SE), 1/sqrt(N), antithetic, seeds, edge cases
+    └── test_shared_monte_carlo_cases.py  # runs ../../tests/shared/monte_carlo_cases.json
 ```
 
 ## Public API (Phase 2)
@@ -40,21 +42,37 @@ arbitrage_bounds(spot, strike, rate, dividend_yield, expiry, option_type)  # -> 
 - Greeks are raw derivatives: vega per unit of volatility, theta = ∂V/∂t per year, rho per unit of rate.
 - Errors: `TypeError` for non-numbers, `ValueError` for invalid values or out-of-bounds prices, `ImpliedVolatilityError` when the solver fails.
 
+## Public API (Phase 3)
+
+```python
+monte_carlo_price(spot, strike, rate, dividend_yield, volatility, expiry, option_type,
+                  *, num_paths, seed, antithetic=False)            # -> MonteCarloResult
+convergence_study(spot, strike, rate, dividend_yield, volatility, expiry, option_type,
+                  *, path_counts, seed, antithetic=False)          # -> list[ConvergenceRow]
+```
+
+- Market arguments: same order, units and validation as `price`.
+- Settings are keyword-only. `num_paths` counts payoff evaluations (even, ≥ 4, with antithetic variates; ≥ 2 otherwise); `seed` is a mandatory `int`; `antithetic` a `bool`.
+- `MonteCarloResult` (frozen dataclass): `price`, `standard_error`, `confidence_interval` (95 %, `(lower, upper)`), `num_paths`, `num_samples` (N, or N/2 pair averages with antithetics), `antithetic`.
+- `ConvergenceRow`: `num_paths`, `price`, `standard_error`, `black_scholes_price`, `error`, `error_in_standard_errors`, `reference_in_interval`.
+- Expiry 0 or volatility 0: exact deterministic price, standard error 0, no random draws.
+- Simulation: exact GBM solution in one step (no Euler time stepping), private `random.Random(seed)`; see ADR-008 to ADR-011 in [docs/architecture.md](../docs/architecture.md).
+
 ## Design rules
 
 - Type hints and docstrings on every public function, and each docstring states the formula used.
 - Pure functions with explicit inputs, and no hidden global state.
-- Explicit random seed for anything stochastic (Phase 3).
-- Dependencies kept minimal: Phase 2 uses the standard library only (`math`, plus `json`, `pathlib` and `unittest` in the tests).
+- Explicit, mandatory random seed for anything stochastic; a private generator per call, the global `random` state is never used.
+- Dependencies kept minimal: the standard library only (`math`, `random`, `dataclasses`, plus `json`, `pathlib`, `statistics` and `unittest` in the tests).
 
 ## Running the tests
 
 Python 3.9 or later; nothing to install. Tests use the standard-library `unittest` module (`pytest` is not required; see ADR-007 in [docs/architecture.md](../docs/architecture.md)).
 
-From the folder that contains `quant-pricing-lab/`:
+From the repository root (67 tests, about 3 seconds):
 
 ```bash
-PYTHONPATH=quant-pricing-lab/python python3 -m unittest discover -s quant-pricing-lab/python/tests -v
+PYTHONPATH=python python3 -m unittest discover -s python/tests -v
 ```
 
 From inside `quant-pricing-lab/python/`:
@@ -65,10 +83,13 @@ python3 -m unittest discover -s tests -v
 
 (The current directory is on the import path, so `quant_pricing` is found without `PYTHONPATH`.)
 
-## Running the example
+## Running the examples
+
+From the repository root:
 
 ```bash
-python3 quant-pricing-lab/examples/black_scholes_example.py
+python3 examples/black_scholes_example.py
+python3 examples/monte_carlo_example.py
 ```
 
-The script adds `python/` to the import path itself, so it runs from any working directory. It prints the price and the five Greeks of the reference call and put (S = K = 100, r = 5 %, q = 0, σ = 20 %, T = 1), checks put-call parity and recovers the volatility from the call price.
+The scripts add `python/` to the import path themselves, so they run from any working directory. `black_scholes_example.py` prints the price and the five Greeks of the reference call and put (S = K = 100, r = 5 %, q = 0, σ = 20 %, T = 1), checks put-call parity and recovers the volatility from the call price. `monte_carlo_example.py` prices the same call and put by Monte Carlo (plain and antithetic, 100 000 paths, seed 42) next to Black-Scholes with the standard error, the 95 % interval and the run time, then prints convergence tables from 1 000 to 256 000 paths.

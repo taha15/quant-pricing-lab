@@ -1,0 +1,52 @@
+{
+  "model": "monte_carlo",
+  "version": 1,
+  "conventions": "Inputs as in quant_pricing.price (decimals for rates, dividend yields and volatilities, expiry in years, option_type 'call' or 'put'). 'settings' holds the keyword-only simulation settings of monte_carlo_price: num_paths (number of simulated terminal spots, even with antithetic variates), seed (integer seed of the generator) and antithetic (bool). 'expected.price' is an analytical reference price, never a Monte Carlo output. Tolerance 'standard_errors': |mc_price - expected| <= value * mc_standard_error, where mc_standard_error is the standard error returned by the same run. Tolerance 'absolute': |mc_price - expected| <= value (used for deterministic cases, whose standard error is 0). Seeds are not portable across languages (Python random.Random and .NET System.Random produce different draws), so other implementations must apply the statistical tolerance, not compare prices to Python's.",
+  "cases": [
+    {
+      "id": "mc_atm_call_plain",
+      "description": "Reference ATM call, plain Monte Carlo.",
+      "inputs": {"spot": 100.0, "strike": 100.0, "rate": 0.05, "dividend_yield": 0.0, "volatility": 0.2, "expiry": 1.0, "option_type": "call"},
+      "settings": {"num_paths": 100000, "seed": 42, "antithetic": false},
+      "expected": {"price": 10.45058357},
+      "tolerance": {"type": "standard_errors", "value": 4.0},
+      "source": "Black-Scholes closed form evaluated independently of the code (see bs_atm_call_s100_k100 in black_scholes_cases.json). 4 standard errors: two-sided miss probability about 6.3e-5 for a correct estimator."
+    },
+    {
+      "id": "mc_atm_call_antithetic",
+      "description": "Reference ATM call, antithetic variates.",
+      "inputs": {"spot": 100.0, "strike": 100.0, "rate": 0.05, "dividend_yield": 0.0, "volatility": 0.2, "expiry": 1.0, "option_type": "call"},
+      "settings": {"num_paths": 100000, "seed": 42, "antithetic": true},
+      "expected": {"price": 10.45058357},
+      "tolerance": {"type": "standard_errors", "value": 4.0},
+      "source": "Black-Scholes closed form evaluated independently of the code (see bs_atm_call_s100_k100)."
+    },
+    {
+      "id": "mc_atm_put_plain",
+      "description": "Reference ATM put, plain Monte Carlo.",
+      "inputs": {"spot": 100.0, "strike": 100.0, "rate": 0.05, "dividend_yield": 0.0, "volatility": 0.2, "expiry": 1.0, "option_type": "put"},
+      "settings": {"num_paths": 100000, "seed": 42, "antithetic": false},
+      "expected": {"price": 5.573526022},
+      "tolerance": {"type": "standard_errors", "value": 4.0},
+      "source": "Black-Scholes closed form evaluated independently of the code (see bs_atm_put_s100_k100)."
+    },
+    {
+      "id": "mc_hull_index_call_antithetic",
+      "description": "Hull index option with a dividend yield, antithetic variates.",
+      "inputs": {"spot": 930.0, "strike": 900.0, "rate": 0.08, "dividend_yield": 0.03, "volatility": 0.2, "expiry": 0.16666666666666666, "option_type": "call"},
+      "settings": {"num_paths": 100000, "seed": 7, "antithetic": true},
+      "expected": {"price": 51.83},
+      "tolerance": {"type": "standard_errors", "value": 4.0},
+      "source": "J. C. Hull, Options, Futures, and Other Derivatives, index option worked example (c = 51.83, 2 decimals). The rounding (at most 0.005) is below 0.1 standard error at 100 000 paths, so it does not affect the check."
+    },
+    {
+      "id": "mc_expiry_zero_put",
+      "description": "Expiry 0: deterministic case, intrinsic value with zero standard error.",
+      "inputs": {"spot": 90.0, "strike": 100.0, "rate": 0.05, "dividend_yield": 0.02, "volatility": 0.2, "expiry": 0.0, "option_type": "put"},
+      "settings": {"num_paths": 10, "seed": 42, "antithetic": false},
+      "expected": {"price": 10.0},
+      "tolerance": {"type": "absolute", "value": 1e-12},
+      "source": "Intrinsic value max(K - S, 0) = 10 at expiry (definition of the payoff)."
+    }
+  ]
+}
