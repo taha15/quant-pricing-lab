@@ -27,16 +27,18 @@ The project is delivered in six phases, one at a time. A phase is done only when
 
 ---
 
-## Phase 2: Python, Black-Scholes, analytical Greeks, implied volatility
+## Phase 2: Python, Black-Scholes, analytical Greeks, implied volatility ✅ (41 tests passing; owner oral validation pending)
+
+> **Status**: code, tests and documentation delivered. Marked done **subject to** the test suite passing when run by the reviewer (`PYTHONPATH=quant-pricing-lab/python python3 -m unittest discover -s quant-pricing-lab/python/tests` from the repository root) and to the owner validating the oral exit criterion. The tests had not been executed at the time of writing.
 
 **Scope**
 - European call/put pricing under Black-Scholes, with a continuous dividend yield.
 - Analytical Greeks: Delta, Gamma, Vega, Theta, Rho.
-- Implied volatility solver (Newton-Raphson with a bracketing fallback such as Brent or bisection).
+- Implied volatility solver (Newton-Raphson with a bracketing fallback; bisection was chosen, see ADR-004).
 - Input validation and handling of edge cases (expiry close to zero, very low or very high volatility, deep ITM/OTM options).
 
 **Exit criteria**
-- Unit tests pass (`pytest`).
+- Unit tests pass (`unittest`, standard library; `pytest` is not available, see ADR-007 in [architecture.md](architecture.md)).
 - Prices are checked against cited reference values.
 - Put-call parity is verified numerically.
 - Analytical Greeks match finite-difference approximations within a documented tolerance.

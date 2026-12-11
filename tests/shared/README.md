@@ -1,6 +1,6 @@
 # Shared test cases (Python and C#)
 
-This folder will hold **language-agnostic test cases** in JSON. The Python test suite (`pytest`) and the C# test suite (`dotnet test`) both load the same files, so the two implementations are validated against identical inputs and expectations.
+This folder holds **language-agnostic test cases** in JSON. The Python test suite (`unittest`, via `python/tests/test_shared_cases.py`) and the C# test suite (`dotnet test`, Phase 5) both load the same files, so the two implementations are validated against identical inputs and expectations.
 
 ## Principles
 
@@ -33,4 +33,18 @@ One file per model family (e.g. `black_scholes.json`, `implied_vol.json`, `monte
 
 For Monte Carlo cases, `expected` will hold the analytical reference, and the check is statistical: the reference must fall within a confidence interval built from the reported standard error.
 
-> _No test cases yet. The first ones will be added in Phase 2. The format may be refined then and will be documented here._
+## Files
+
+| File | Phase | Content |
+|------|-------|---------|
+| `black_scholes_cases.json` | 2 | Prices and Greeks: reference ATM call/put, Hull textbook examples, expiry 0 and volatility 0 cases |
+
+## Format used in Phase 2 (`black_scholes_cases.json`)
+
+The planned format was refined so that one case can check several outputs computed from the same inputs:
+
+- `inputs` holds the keyword arguments of the API (`spot`, `strike`, `rate`, `dividend_yield`, `volatility`, `expiry`, `option_type`).
+- `expected` maps **API function names** (`price`, `delta`, `gamma`, `vega`, `theta`, `rho`) to their expected value; the runner calls each function with `inputs`. A case may list only some outputs (e.g. textbook examples give only the price).
+- `tolerance` applies to every output of the case: `absolute` means |actual − expected| ≤ value, `relative` means |actual − expected| ≤ value × |expected|.
+- Greeks use the library conventions: vega per unit of volatility, theta = ∂V/∂t per year, rho per unit of rate.
+- The top-level `conventions` field repeats these rules for readers of the file alone.

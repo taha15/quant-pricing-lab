@@ -22,94 +22,212 @@ Conventions: rates and volatilities are decimals, time is in years, and prices a
 
 ## 1. Black-Scholes (Phase 2)
 
+Code: [`python/quant_pricing/black_scholes.py`](../python/quant_pricing/black_scholes.py), public function `price(spot, strike, rate, dividend_yield, volatility, expiry, option_type)`.
+
+Notation: S spot, K strike, r continuously compounded risk-free rate, q continuous dividend yield, σ volatility, T time to expiry in years, N the standard normal CDF, φ its density.
+
 ### Assumptions
-_TODO (Phase 2)._
+- The underlying follows a geometric Brownian motion with constant volatility σ: dS = (r − q) S dt + σ S dW under the risk-neutral measure.
+- Constant, known interest rate r and dividend yield q, paid continuously.
+- Frictionless market: no transaction costs, no taxes, continuous trading, short selling allowed, assets infinitely divisible.
+- No arbitrage.
+- European exercise: the option can only be exercised at T.
 
 ### Formulas
-_TODO (Phase 2)._
+
+    d1 = [ln(S/K) + (r − q + σ²/2) T] / (σ √T)
+    d2 = d1 − σ √T
+
+    call = S e^{−qT} N(d1) − K e^{−rT} N(d2)
+    put  = K e^{−rT} N(−d2) − S e^{−qT} N(−d1)
+
+Put-call parity, which holds for any model (no-arbitrage argument): C − P = S e^{−qT} − K e^{−rT}.
 
 ### Intuition
-_TODO (Phase 2)._
+- S e^{−qT} is today's value of receiving the share at T (dividends are lost while waiting); K e^{−rT} is today's value of paying K at T.
+- N(d2) is the risk-neutral probability that the call finishes in the money (S_T > K).
+- N(d1) is the same probability under the measure that uses the share as numeraire; e^{−qT} N(d1) is also the call delta, the number of shares in the replicating portfolio.
+- The call is therefore "receive the share if exercised, pay the strike if exercised", each leg weighted by the right probability and discounted.
+- d1 and d2 measure how far in the money the option is, in units of the total standard deviation σ√T of ln(S_T).
 
 ### Computation
-_TODO (Phase 2): input validation, computation of d1 and d2, normal CDF evaluations, discounting, call/put branch._
+In the order of the code:
+1. `validate_market_inputs` and `validate_volatility`: types, finiteness and domain of every input.
+2. `discounted_spot` = S e^{−qT}, `discounted_strike` = K e^{−rT}.
+3. `is_deterministic(σ, T)`: if σ√T == 0, return the deterministic price (see Edge cases).
+4. `d1_d2`: compute d1 and d2.
+5. Evaluate N(±d1), N(±d2) with `norm_cdf` and combine according to `option_type`.
 
 ### Numerical choices
-_TODO (Phase 2): normal CDF implementation and its accuracy in the tails._
+- **Normal CDF via `math.erf`**: N(x) = ½ [1 + erf(x/√2)]. `math.erf` is in the standard library, accurate to double precision, and the formula is one line that can be derived on a whiteboard. In the far left tail (x below about −8) the sum 1 + erf(x/√2) suffers cancellation: the absolute error stays around 1e-16 (irrelevant for prices quoted in currency units) but the relative error of very small probabilities is poor, and N(x) returns exactly 0 below about −8.3. `0.5 * math.erfc(−x/√2)` would keep full relative precision in the left tail; it was not used here because the brief asked for `math.erf` and prices only need absolute accuracy. This is noted as an extension.
+- `ln(S/K)` is computed as `math.log(spot / strike)`; S and K are validated as strictly positive so the logarithm is always defined.
+- No clamping of the result to ≥ 0: in deep out-of-the-money cases the formula can return a value of order −1e-17 from rounding. It is left visible rather than hidden.
 
 ### Edge cases
-_TODO (Phase 2): expiry close to zero, volatility close to zero or very high, deep ITM/OTM, zero rates or dividends._
+- **Deterministic case, σ√T = 0** (expiry 0, volatility 0, or underflow of the product): d1 and d2 would divide by zero. The terminal spot is then known (its forward), so the price is the discounted deterministic payoff:
+  call = max(S e^{−qT} − K e^{−rT}, 0), put = max(K e^{−rT} − S e^{−qT}, 0).
+  At T = 0 this is the intrinsic value max(S − K, 0) / max(K − S, 0). These are also the limits of the general formulas as σ√T → 0, so the price is continuous (tested with σ = 1e-6 and T = 1e-10).
+- **Very small but positive σ√T**: d1 and d2 become very large in absolute value; N saturates at 0 or 1 and the general formula reproduces the deterministic price. No special case is needed.
+- **Very high volatility**: N(d1) → 1 and N(d2) → 0, so the call tends to S e^{−qT} (its upper bound); tested with σ = 50.
+- **Deep ITM/OTM**: handled by the saturation of N; see the tail remark above.
+- **Zero or negative rates and dividend yields**: allowed, no special treatment.
+- **Invalid inputs**: S ≤ 0, K ≤ 0, σ < 0, T < 0, NaN/∞ or an unknown `option_type` raise `ValueError`; a non-number raises `TypeError`.
 
 ### Alternatives considered
-_TODO (Phase 2)._
+- **Normal CDF from SciPy** (`scipy.stats.norm.cdf`): accurate, but adds a heavy dependency for a one-line function; rejected (standard library only in this phase).
+- **Hand-written rational approximation** (Abramowitz-Stegun 26.2.17, Hart, West): useful in languages without `erf`, but less accurate (about 1e-7 for A&S) and harder to defend than a library call; rejected. .NET has no built-in `erf`, so the C# port (Phase 5) will need to document its own choice.
+- **`erfc` instead of `erf`**: better relative accuracy in the left tail; kept as an extension (see Numerical choices).
+- **Vectorised NumPy API**: faster on arrays, but adds a dependency and makes validation and edge cases harder to explain; scalar functions were chosen for clarity.
 
 ### Limitations
-_TODO (Phase 2)._
+- Constant volatility: the model cannot reproduce the volatility smile/skew observed in markets.
+- Constant rates and continuous dividend yield: discrete dividends and term structures are not modelled.
+- European exercise only: no American options.
+- Log-normal returns: no jumps, fat tails underestimated.
+- Scalar Python: fine for a reference implementation, slow for large books.
 
 ### References
-_TODO (Phase 2)._
+- F. Black, M. Scholes (1973), *The Pricing of Options and Corporate Liabilities*, Journal of Political Economy 81(3).
+- R. C. Merton (1973), *Theory of Rational Option Pricing* (continuous dividend yield).
+- J. C. Hull, *Options, Futures, and Other Derivatives*: Black-Scholes-Merton worked example (S = 42, K = 40, r = 10 %, σ = 20 %, T = 0.5: c = 4.76, p = 0.81) and index option example (S = 930, K = 900, r = 8 %, q = 3 %, σ = 20 %, T = 2 months: c = 51.83). Example numbers vary by edition.
+- Reference case S = K = 100, r = 5 %, q = 0, σ = 20 %, T = 1: d1 = 0.35, d2 = 0.15; evaluated independently of the code with N(0.35) = 0.6368306512, N(0.15) = 0.5596176924, e^{−0.05} = 0.9512294245, giving call 10.45058357 and put 5.573526022 (commonly quoted as 10.4506 and 5.5735).
 
 ---
 
 ## 2. Greeks (Phase 2)
 
+Code: [`python/quant_pricing/greeks.py`](../python/quant_pricing/greeks.py), public functions `delta`, `gamma`, `vega`, `theta`, `rho`, all with the same signature as `price`.
+
 ### Assumptions
-_TODO (Phase 2)._
+Same as Black-Scholes: the Greeks are the partial derivatives of the closed-form price, all other inputs held fixed.
 
 ### Formulas
-_TODO (Phase 2): Delta, Gamma, Vega, Theta, Rho._
+With S e^{−qT} = discounted spot and K e^{−rT} = discounted strike:
+
+| Greek | Call | Put |
+|-------|------|-----|
+| Delta ∂V/∂S | e^{−qT} N(d1) | −e^{−qT} N(−d1) |
+| Gamma ∂²V/∂S² | e^{−qT} φ(d1) / (S σ √T) | same |
+| Vega ∂V/∂σ | S e^{−qT} φ(d1) √T | same |
+| Theta ∂V/∂t = −∂V/∂T | A − r K e^{−rT} N(d2) + q S e^{−qT} N(d1) | A + r K e^{−rT} N(−d2) − q S e^{−qT} N(−d1) |
+| Rho ∂V/∂r | K T e^{−rT} N(d2) | −K T e^{−rT} N(−d2) |
+
+where A = −S e^{−qT} φ(d1) σ / (2√T) is the pure time-decay term.
+
+### Conventions (no rescaling)
+- **Vega per unit of volatility**: a change of σ from 0.20 to 1.20. Divide by 100 for the change per volatility point.
+- **Theta per year of calendar time**, defined as ∂V/∂t = −∂V/∂T (the value change as time passes); usually negative for a long option. Divide by 365 (or 252 trading days) for a daily figure.
+- **Rho per unit of rate**: divide by 100 for the change per 1 % rate move.
+- Gamma and vega are identical for a call and a put (parity: C − P is linear in S and does not depend on σ).
+
+These raw-derivative conventions were chosen because they are unambiguous, match the textbook formulas, and can be checked directly against finite differences. Display scaling belongs to the caller.
 
 ### Intuition
-_TODO (Phase 2)._
+- **Delta**: shares to hold to hedge the option locally.
+- **Gamma**: how fast delta changes, i.e. how often the hedge must be rebalanced; largest at the money near expiry.
+- **Vega**: exposure to the volatility level; largest at the money for long expiries.
+- **Theta**: the cost of holding optionality as time passes; a long-gamma position pays theta.
+- **Rho**: exposure to the funding rate; a call benefits from higher rates (the strike is paid later in present-value terms).
 
 ### Computation
-_TODO (Phase 2): reuse of d1, d2 and the normal PDF/CDF values shared with the pricer._
+Each function: validate the inputs (same rules as `price`), handle the deterministic case, otherwise compute d1, d2 with the shared helper `d1_d2` and apply the formula. The helpers (`d1_d2`, `norm_cdf`, `norm_pdf`, `discounted_spot`, `discounted_strike`, `is_deterministic`) are imported from `black_scholes.py`, so the pricer and the Greeks cannot disagree on d1, d2 or the CDF.
 
 ### Numerical choices
-_TODO (Phase 2): unit conventions (Vega, Theta), finite-difference bump sizes used in the tests._
+- Analytical formulas, evaluated with the same `erf`-based CDF as the price.
+- Tests compare with **central finite differences** of `price`: spot bump h = 1e-4 × S (delta and the second difference for gamma), volatility, rate and expiry bumps of 1e-4. Central differences have O(h²) truncation error; the rounding error is O(ε/h), or O(ε/h²) for gamma, with ε ≈ 2.2e-16. With these bumps both errors are far below the tolerance used (relative 1e-5, absolute 1e-6).
 
 ### Edge cases
-_TODO (Phase 2): behaviour of Gamma and Vega near expiry and at the money; Greeks of deep ITM/OTM options._
+- **Deterministic case (σ√T = 0)**: the price is max(±(S e^{−qT} − K e^{−rT}), 0), piecewise linear. Off the kink the Greeks are its exact derivatives, which are also the limits of the analytical formulas as σ√T → 0:
+  - in the money: delta = ±e^{−qT}, gamma = 0, vega = 0, theta = q S e^{−qT} − r K e^{−rT} (call) or r K e^{−rT} − q S e^{−qT} (put), rho = ±K T e^{−rT};
+  - out of the money: all Greeks are 0.
+- **At the kink** (S e^{−qT} = K e^{−rT}, e.g. S = K at expiry): the price is not differentiable in S (gamma would be a Dirac mass), so every Greek raises `ValueError` rather than returning an arbitrary convention such as delta = 0.5.
+- **Near expiry at the money**: gamma grows like 1/√T and theta like −1/√T; the formulas remain valid but large. Vega → 0 like √T.
+- **Deep ITM/OTM**: φ(d1) → 0, so gamma and vega → 0; delta saturates at 0 or ±e^{−qT}.
 
 ### Alternatives considered
-_TODO (Phase 2): analytical formulas vs finite differences vs automatic differentiation._
+- **Finite differences in production code**: generic, but need bump sizes, cost several pricings per Greek and lose accuracy; used only as an independent check in the tests.
+- **Automatic differentiation**: exact and generic, but needs a library or a dual-number type that would be harder to explain than five closed forms.
+- **A single function returning all Greeks** (dict or dataclass): saves recomputing d1, d2; rejected for now in favour of one function per Greek with a uniform signature, which maps 1:1 to the shared JSON cases and to the C# port. It is a natural extension if performance matters.
 
 ### Limitations
-_TODO (Phase 2)._
+- Black-Scholes Greeks under a flat volatility: no smile dynamics (sticky strike vs sticky delta), so delta is model-dependent in practice.
+- No second-order cross Greeks (vanna, volga, charm).
+- No day-count or business-day scaling for theta.
 
 ### References
-_TODO (Phase 2)._
+- J. C. Hull, *Options, Futures, and Other Derivatives*, chapter on the Greek letters (formulas with a continuous dividend yield).
+- E. G. Haug, *The Complete Guide to Option Pricing Formulas* (generalised Black-Scholes Greeks).
 
 ---
 
 ## 3. Implied volatility (Phase 2)
 
+Code: [`python/quant_pricing/implied_vol.py`](../python/quant_pricing/implied_vol.py), public function `implied_volatility(market_price, spot, strike, rate, dividend_yield, expiry, option_type, initial_guess=0.2, volatility_tolerance=1e-10, max_iterations=100)`, plus `arbitrage_bounds(...)` and the exception `ImpliedVolatilityError`.
+
 ### Assumptions
-_TODO (Phase 2)._
+The market price is a Black-Scholes price for some constant σ: implied volatility is the quoting convention that maps a price to a volatility.
 
 ### Formulas
-_TODO (Phase 2): root-finding problem, Newton-Raphson update, fallback method._
+Find σ ≥ 0 such that f(σ) = BS(σ) − market_price = 0.
+
+- f is strictly increasing in σ for T > 0, because vega = S e^{−qT} φ(d1) √T > 0.
+- f(0) = lower bound − market_price, and BS(σ) → upper bound as σ → ∞, with
+  call: max(S e^{−qT} − K e^{−rT}, 0) < C < S e^{−qT},
+  put: max(K e^{−rT} − S e^{−qT}, 0) < P < K e^{−rT}.
+- Hence a unique root exists **if and only if** the price lies strictly inside these no-arbitrage bounds.
+
+Newton-Raphson update: σ_{n+1} = σ_n − f(σ_n) / vega(σ_n).
+Bisection step: σ_{n+1} = (low + high) / 2.
 
 ### Intuition
-_TODO (Phase 2)._
+d1 contains σ both in the numerator and the denominator, and σ also appears inside N, so the equation cannot be solved algebraically: a numerical root finder is needed. Because the price is monotonic in σ, the problem is well posed and a bracket always shrinks onto the single root.
 
 ### Computation
-_TODO (Phase 2): arbitrage bounds check, initial guess, Newton-Raphson iterations, switch to the bracketing fallback, stopping criteria._
+In the order of the code:
+1. Validate `market_price`, the market inputs and the solver settings. Reject `expiry == 0` (the price no longer depends on σ).
+2. Compute the no-arbitrage bounds and reject a price at or outside them with `ValueError`.
+3. **Bracket**: low = 0, high = 1.0; while BS(high) < market_price, set low = high and double high. Give up with `ImpliedVolatilityError` once high reaches 1000 (the doubling stops at 1024).
+4. Start from `initial_guess` (default 0.2); if it is not strictly inside (low, high), start from the midpoint.
+5. Loop at most `max_iterations` times:
+   - compute f(σ); if it is exactly 0, return σ;
+   - shrink the bracket: f > 0 → high = σ, f < 0 → low = σ;
+   - Newton candidate σ − f / vega; if vega is 0 or the candidate is not strictly inside (low, high), use the midpoint instead;
+   - if |candidate − σ| ≤ `volatility_tolerance`, return the candidate.
+6. If the loop ends, raise `ImpliedVolatilityError` with the last estimate and bracket.
 
 ### Numerical choices
-_TODO (Phase 2): tolerance on price vs on volatility, maximum iterations, initial guess, search bracket._
+- **Stopping criterion on the volatility step**, not on the price error. A price tolerance is scale-dependent (1e-10 is tight for a 10-unit price and meaningless for a 1e-12 deep OTM price, where any σ would pass). The step size is a direct bound on the volatility error: for a Newton step the error after the step is much smaller than the step (quadratic convergence); for a bisection step the root lies in a bracket of width about twice the step.
+- **`volatility_tolerance = 1e-10`** (absolute, in volatility units). Far below any quoting precision, but above the noise floor of the price function for normal cases (price rounding error / vega ≈ 1e-14).
+- **`max_iterations = 100`**: Newton typically needs a handful of iterations; pure bisection from a bracket of width 1 needs about 34 halvings to reach 1e-10, so 100 leaves a wide margin even if the bracket has to be split many times.
+- **Initial guess 0.2**: a typical equity volatility; the user can override it. Any guess is safe because of the bracket.
+- **Vega from `greeks.vega`**: the analytical derivative, so Newton uses the exact slope.
 
 ### Edge cases
-_TODO (Phase 2): price outside arbitrage bounds, Vega close to zero, very short expiry, deep ITM/OTM._
+- **Price at or outside the bounds**: `ValueError` with the bound in the message. A price exactly at the lower bound corresponds to σ = 0 and is rejected as well (not a positive implied volatility).
+- **Vega close to zero** (deep ITM/OTM, very low σ): the Newton step would be huge; it either leaves the bracket or vega is exactly 0, and the code falls back to bisection.
+- **Very short expiry or price very close to the upper bound**: the implied volatility can exceed the search limit; `ImpliedVolatilityError` is raised.
+- **Deep OTM prices close to 0**: the left-tail precision of the `erf` CDF limits how small a price can be inverted; such prices are not tested.
+- **Expiry 0**: `ValueError`.
 
 ### Alternatives considered
-_TODO (Phase 2): pure bisection, pure Newton-Raphson, Brent, rational approximations._
+- **Pure Newton-Raphson**: fast but can overshoot to negative volatilities or diverge when vega is small; rejected on its own.
+- **Pure bisection**: always converges, but linearly (about 34 iterations for 1e-10); kept only as the fallback.
+- **Brent's method**: robust and superlinear, but longer and harder to explain line by line than "Newton inside a bracket"; rejected for explainability.
+- **Library solver** (`scipy.optimize.brentq`): adds a dependency and hides the core algorithm; rejected under the project rules.
+- **Rational approximations / "Let's Be Rational" (Jäckel)**: machine-precision in two iterations, but far too intricate to defend in an interview; noted as the production-grade alternative.
+- **Better initial guess** (Brenner-Subrahmanyam ATM approximation σ ≈ √(2π/T) · C/S, or the inflection point of the price in σ): would reduce iterations; not needed for correctness thanks to the bracket.
 
 ### Limitations
-_TODO (Phase 2)._
+- One option at a time, scalar Python.
+- Left-tail precision of the CDF limits very deep OTM inversions.
+- The result is only as good as the inputs: wrong rates, dividends or forward lead to a biased implied volatility.
+- European options only.
 
 ### References
-_TODO (Phase 2)._
+- J. C. Hull, *Options, Futures, and Other Derivatives*, section on implied volatility.
+- W. H. Press et al., *Numerical Recipes*, chapter 9 (root finding: bisection, Newton-Raphson, safeguarded Newton `rtsafe`).
+- P. Jäckel (2015), *Let's Be Rational*, Wilmott (production-grade alternative).
+- No-arbitrage bounds: R. C. Merton (1973).
 
 ---
 

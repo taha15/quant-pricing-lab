@@ -1,0 +1,79 @@
+{
+  "model": "black_scholes",
+  "version": 1,
+  "conventions": "Inputs as in quant_pricing.price: rates, dividend yields and volatilities are decimals, expiry in years, option_type 'call' or 'put'. Greeks are unscaled: vega per unit of volatility, theta = dV/dt per year (calendar time), rho per unit of rate. Each key of 'expected' is the name of the API function to call with 'inputs'. Tolerance 'absolute': |actual - expected| <= value. Tolerance 'relative': |actual - expected| <= value * |expected|.",
+  "cases": [
+    {
+      "id": "bs_atm_call_s100_k100",
+      "description": "At-the-money call, no dividend: classic reference case and all Greeks.",
+      "inputs": {"spot": 100.0, "strike": 100.0, "rate": 0.05, "dividend_yield": 0.0, "volatility": 0.2, "expiry": 1.0, "option_type": "call"},
+      "expected": {"price": 10.45058357, "delta": 0.6368306512, "gamma": 0.01876201734, "vega": 37.52403469, "theta": -6.414027546, "rho": 53.23248155},
+      "tolerance": {"type": "relative", "value": 1e-6},
+      "source": "Closed form evaluated independently of the code: d1 = 0.35, d2 = 0.15, N(0.35) = 0.6368306512, N(0.15) = 0.5596176924, phi(0.35) = 0.3752403469, exp(-0.05) = 0.9512294245. Price matches the commonly quoted textbook value 10.4506."
+    },
+    {
+      "id": "bs_atm_put_s100_k100",
+      "description": "At-the-money put, same inputs as bs_atm_call_s100_k100.",
+      "inputs": {"spot": 100.0, "strike": 100.0, "rate": 0.05, "dividend_yield": 0.0, "volatility": 0.2, "expiry": 1.0, "option_type": "put"},
+      "expected": {"price": 5.573526022, "delta": -0.3631693488, "gamma": 0.01876201734, "vega": 37.52403469, "theta": -1.657880424, "rho": -41.89046090},
+      "tolerance": {"type": "relative", "value": 1e-6},
+      "source": "Same closed-form evaluation as bs_atm_call_s100_k100 with N(-d) = 1 - N(d); price also follows from put-call parity C - P = S - K exp(-rT). Matches the commonly quoted textbook value 5.5735."
+    },
+    {
+      "id": "bs_hull_call_s42_k40",
+      "description": "Textbook call example: S=42, K=40, r=10%, sigma=20%, T=0.5.",
+      "inputs": {"spot": 42.0, "strike": 40.0, "rate": 0.1, "dividend_yield": 0.0, "volatility": 0.2, "expiry": 0.5, "option_type": "call"},
+      "expected": {"price": 4.76},
+      "tolerance": {"type": "absolute", "value": 0.01},
+      "source": "J. C. Hull, Options, Futures, and Other Derivatives, Black-Scholes-Merton chapter, worked example (c = 4.76, quoted to 2 decimals; example number varies by edition)."
+    },
+    {
+      "id": "bs_hull_put_s42_k40",
+      "description": "Textbook put example: same inputs as bs_hull_call_s42_k40.",
+      "inputs": {"spot": 42.0, "strike": 40.0, "rate": 0.1, "dividend_yield": 0.0, "volatility": 0.2, "expiry": 0.5, "option_type": "put"},
+      "expected": {"price": 0.81},
+      "tolerance": {"type": "absolute", "value": 0.01},
+      "source": "J. C. Hull, Options, Futures, and Other Derivatives, Black-Scholes-Merton chapter, worked example (p = 0.81, quoted to 2 decimals)."
+    },
+    {
+      "id": "bs_hull_index_call_dividend_yield",
+      "description": "Index call with a continuous dividend yield: S=930, K=900, r=8%, q=3%, sigma=20%, T=2 months.",
+      "inputs": {"spot": 930.0, "strike": 900.0, "rate": 0.08, "dividend_yield": 0.03, "volatility": 0.2, "expiry": 0.16666666666666666, "option_type": "call"},
+      "expected": {"price": 51.83},
+      "tolerance": {"type": "absolute", "value": 0.01},
+      "source": "J. C. Hull, Options, Futures, and Other Derivatives, chapter on options on stock indices, worked example (51.83, quoted to 2 decimals)."
+    },
+    {
+      "id": "bs_expiry_zero_call_itm",
+      "description": "Expiry 0: price is the intrinsic value; Greeks are the derivatives of the deterministic price.",
+      "inputs": {"spot": 110.0, "strike": 100.0, "rate": 0.05, "dividend_yield": 0.02, "volatility": 0.2, "expiry": 0.0, "option_type": "call"},
+      "expected": {"price": 10.0, "delta": 1.0, "gamma": 0.0, "vega": 0.0, "theta": -2.8, "rho": 0.0},
+      "tolerance": {"type": "absolute", "value": 1e-12},
+      "source": "Payoff definition max(S - K, 0); theta = q S - r K = 0.02 * 110 - 0.05 * 100 (limit of the closed form as T -> 0, documented convention)."
+    },
+    {
+      "id": "bs_expiry_zero_put_otm",
+      "description": "Expiry 0, out-of-the-money put: worthless, all Greeks zero.",
+      "inputs": {"spot": 110.0, "strike": 100.0, "rate": 0.05, "dividend_yield": 0.02, "volatility": 0.2, "expiry": 0.0, "option_type": "put"},
+      "expected": {"price": 0.0, "delta": 0.0, "gamma": 0.0, "vega": 0.0, "theta": 0.0, "rho": 0.0},
+      "tolerance": {"type": "absolute", "value": 1e-12},
+      "source": "Payoff definition max(K - S, 0)."
+    },
+    {
+      "id": "bs_zero_vol_call_itm_forward",
+      "description": "Zero volatility: discounted deterministic forward payoff S e^{-qT} - K e^{-rT}.",
+      "inputs": {"spot": 100.0, "strike": 100.0, "rate": 0.05, "dividend_yield": 0.0, "volatility": 0.0, "expiry": 1.0, "option_type": "call"},
+      "expected": {"price": 4.877057549928599, "delta": 1.0, "gamma": 0.0, "vega": 0.0, "theta": -4.75614712250357, "rho": 95.1229424500714},
+      "tolerance": {"type": "absolute", "value": 1e-9},
+      "source": "Closed form of the deterministic case with exp(-0.05) = 0.951229424500714: price = 100 - 100 exp(-0.05), theta = -r K exp(-rT), rho = T K exp(-rT)."
+    },
+    {
+      "id": "bs_zero_vol_put_otm_forward",
+      "description": "Zero volatility, put out of the money forward: worthless, all Greeks zero.",
+      "inputs": {"spot": 100.0, "strike": 100.0, "rate": 0.05, "dividend_yield": 0.0, "volatility": 0.0, "expiry": 1.0, "option_type": "put"},
+      "expected": {"price": 0.0, "delta": 0.0, "gamma": 0.0, "vega": 0.0, "theta": 0.0, "rho": 0.0},
+      "tolerance": {"type": "absolute", "value": 1e-12},
+      "source": "Closed form of the deterministic case: max(K e^{-rT} - S e^{-qT}, 0) = 0."
+    }
+  ]
+}
