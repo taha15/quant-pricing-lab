@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    QuantPricing: C# port of the Python package python/quant_pricing.
+    No NuGet dependency: only the .NET base class library (System.Math, System.Random).
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>QuantPricing</RootNamespace>
+    <Version>0.5.0</Version>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- Every public type and member must carry an XML doc comment (missing ones fail the build). -->
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <!-- Lets the test project call internal helpers (compensated sum, expm1, Jamshidian's x*, ...). -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="QuantPricing.Tests" />
+  </ItemGroup>
+
+</Project>

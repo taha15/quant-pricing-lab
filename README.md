@@ -14,7 +14,7 @@ The code aims to be readable and easy to explain rather than clever, and each pr
 | 2 | Python: Black-Scholes, analytical Greeks, implied volatility | ✅ Done (41 tests passing; owner oral validation pending) |
 | 3 | Python: European Monte Carlo with antithetic variates and standard error | ✅ Done (67 tests passing in total; owner oral validation pending) |
 | 4 | Rates: yield curve (log-linear), European swaption (Black), Hull-White 1-factor (Jamshidian + Monte Carlo check); Bermudan deferred | ✅ Done (130 tests passing in total; owner oral validation pending) |
-| 5 | C# port: same API, same test cases, Python/C# cross-validation, benchmarks | 🗓️ Planned |
+| 5 | C# port: same API, same test cases, Python/C# cross-validation, benchmarks | ✅ Done (102 C# tests + 130 Python tests passing; CI workflow documented, not pushed; owner oral validation pending) |
 | 6 | Final documentation and interview guide | 🗓️ Planned |
 
 See [docs/roadmap.md](docs/roadmap.md) for the detailed scope, the exit criteria and the learning goals of each phase.
@@ -30,7 +30,8 @@ quant-pricing-lab/
 ├── docs/
 │   ├── roadmap.md            # Phases, exit criteria, learning goals
 │   ├── theory.md             # Models: assumptions, formulas, intuition, limits
-│   ├── architecture.md       # Python and C# modules, data flow, cross-validation
+│   ├── architecture.md       # Python and C# modules, data flow, cross-validation, decision log
+│   ├── benchmarks.md         # Measured Python vs C# timings and protocol
 │   └── interview-guide.md    # Interview questions and answers per phase
 ├── python/
 │   ├── README.md             # Python package: layout, tests, examples
@@ -45,7 +46,14 @@ quant-pricing-lab/
 │   │   └── hull_white.py     # Hull-White 1F: bonds, bond options, Jamshidian swaption, MC check
 │   └── tests/                # unittest suites
 ├── csharp/
-│   └── README.md             # C# port plan
+│   ├── README.md             # C# port: build, tests, API mapping, cross-validation results
+│   ├── QuantPricing.slnx     # Solution (.NET 10)
+│   ├── src/QuantPricing/     # Class library: same models and API as the Python package
+│   ├── tests/QuantPricing.Tests/          # Console test runner: unit tests + shared JSON cases
+│   └── benchmarks/QuantPricing.Benchmarks/ # Stopwatch benchmarks
+├── scripts/
+│   ├── cross_validate.py     # Python vs C# on every shared case
+│   └── benchmark_python.py   # Python side of the benchmarks
 ├── examples/
 │   ├── README.md             # Examples per phase
 │   ├── black_scholes_example.py
@@ -114,7 +122,31 @@ Conventions: rates, dividend yields and volatilities as decimals, time in years;
 
 ### C# (Phase 5)
 
-> _To be completed in Phase 5._
+Requirements: the .NET 10 SDK (LTS); no NuGet package is needed. Installation without root rights and other details: [csharp/README.md](csharp/README.md).
+
+From the repository root:
+
+```bash
+# Run the C# test suite (102 tests: unit tests + every case of tests/shared/*.json); exit code 0 if all pass
+dotnet run --project csharp/tests/QuantPricing.Tests -c Release
+
+# Compare Python and C# on every shared case (prints a Markdown table)
+python3 scripts/cross_validate.py
+
+# Benchmarks (results and protocol in docs/benchmarks.md)
+dotnet run --project csharp/benchmarks/QuantPricing.Benchmarks -c Release
+python3 scripts/benchmark_python.py
+```
+
+```csharp
+using QuantPricing;
+
+double call = BlackScholes.Price(100.0, 100.0, 0.05, 0.0, 0.20, 1.0, OptionType.Call);
+MonteCarloResult mc = MonteCarlo.MonteCarloPrice(100.0, 100.0, 0.05, 0.0, 0.20, 1.0, OptionType.Call,
+    numPaths: 100_000, seed: 42, antithetic: true);
+```
+
+Measured results: on the shared cases, closed-form values agree between the two languages to 7.1e-15 at worst (48 of 52 bit-identical); Monte Carlo prices agree statistically. On a 4-CPU virtual machine the C# port is 8× (Black-Scholes) to 17× (antithetic Monte Carlo) faster than the Python package for the same scalar algorithms ([docs/benchmarks.md](docs/benchmarks.md)).
 
 ## License
 

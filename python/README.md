@@ -1,6 +1,6 @@
 # Python package: `quant_pricing`
 
-Reference implementation of the lab. The C# port (Phase 5) mirrors this API.
+Reference implementation of the lab (version 0.5.0). The C# port (Phase 5, [csharp/README.md](../csharp/README.md)) mirrors this API, and `scripts/cross_validate.py` compares the two on the shared cases.
 
 ## Package layout
 

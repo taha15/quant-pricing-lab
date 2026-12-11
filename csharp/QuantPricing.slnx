@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/benchmarks/">
+    <Project Path="benchmarks/QuantPricing.Benchmarks/QuantPricing.Benchmarks.csproj" />
+  </Folder>
+  <Folder Name="/src/">
+    <Project Path="src/QuantPricing/QuantPricing.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/QuantPricing.Tests/QuantPricing.Tests.csproj" />
+  </Folder>
+</Solution>

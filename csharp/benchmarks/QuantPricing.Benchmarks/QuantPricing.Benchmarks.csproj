@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Simple wall-clock benchmarks (System.Diagnostics.Stopwatch), mirrored by
+    scripts/benchmark_python.py. BenchmarkDotNet was not used (ADR-021).
+    Always run in Release: dotnet run -c Release on this project.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/QuantPricing/QuantPricing.csproj" />
+  </ItemGroup>
+
+</Project>
