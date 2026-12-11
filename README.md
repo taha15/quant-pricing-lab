@@ -13,7 +13,7 @@ The code aims to be readable and easy to explain rather than clever, and each pr
 | 1 | Project skeleton and scoping documentation | ✅ Done |
 | 2 | Python: Black-Scholes, analytical Greeks, implied volatility | ✅ Done (41 tests passing; owner oral validation pending) |
 | 3 | Python: European Monte Carlo with antithetic variates and standard error | ✅ Done (67 tests passing in total; owner oral validation pending) |
-| 4 | Rates: simple yield curve, European swaption (Black), Hull-White 1-factor, Bermudan swaption (if scope allows) | 🗓️ Planned |
+| 4 | Rates: yield curve (log-linear), European swaption (Black), Hull-White 1-factor (Jamshidian + Monte Carlo check); Bermudan deferred | ✅ Done (130 tests passing in total; owner oral validation pending) |
 | 5 | C# port: same API, same test cases, Python/C# cross-validation, benchmarks | 🗓️ Planned |
 | 6 | Final documentation and interview guide | 🗓️ Planned |
 
@@ -39,19 +39,24 @@ quant-pricing-lab/
 │   │   ├── black_scholes.py  # Black-Scholes price and shared helpers
 │   │   ├── greeks.py         # Analytical Greeks
 │   │   ├── implied_vol.py    # Implied volatility solver
-│   │   └── monte_carlo.py    # European Monte Carlo (antithetic, standard error)
+│   │   ├── monte_carlo.py    # European Monte Carlo (antithetic, standard error)
+│   │   ├── yield_curve.py    # Yield curve: DF, zero and forward rates, log-linear interpolation
+│   │   ├── swaption.py       # Annuity, forward swap rate, Black payer/receiver swaption
+│   │   └── hull_white.py     # Hull-White 1F: bonds, bond options, Jamshidian swaption, MC check
 │   └── tests/                # unittest suites
 ├── csharp/
 │   └── README.md             # C# port plan
 ├── examples/
 │   ├── README.md             # Examples per phase
 │   ├── black_scholes_example.py
-│   └── monte_carlo_example.py
+│   ├── monte_carlo_example.py
+│   └── rates_example.py
 └── tests/
     └── shared/
         ├── README.md         # Shared Python/C# test case format
         ├── black_scholes_cases.json
-        └── monte_carlo_cases.json
+        ├── monte_carlo_cases.json
+        └── rates_cases.json
 ```
 
 ## Principles
@@ -64,14 +69,14 @@ quant-pricing-lab/
 
 ## How to run
 
-### Python (Phases 2 and 3)
+### Python (Phases 2 to 4)
 
 Requirements: Python 3.9 or later. No third-party package is needed: the library and its tests use the standard library only.
 
 From the repository root (the folder that contains `python/`, `docs/`, `examples/`):
 
 ```bash
-# Run the whole test suite (67 tests, about 3 seconds)
+# Run the whole test suite (130 tests, about 6 seconds)
 PYTHONPATH=python python3 -m unittest discover -s python/tests -v
 
 # Black-Scholes example (prices, Greeks, put-call parity, implied volatility)
@@ -79,6 +84,9 @@ python3 examples/black_scholes_example.py
 
 # Monte Carlo example (MC vs Black-Scholes, standard error, 95 % interval, convergence table)
 python3 examples/monte_carlo_example.py
+
+# Rates example (curve, Hull's swaption, Black vs Hull-White Jamshidian vs Monte Carlo)
+python3 examples/rates_example.py
 ```
 
 Minimal usage:
@@ -92,9 +100,17 @@ vol = implied_volatility(call, 100.0, 100.0, 0.05, 0.0, 1.0, "call")
 mc = monte_carlo_price(100.0, 100.0, 0.05, 0.0, 0.20, 1.0, "call",
                        num_paths=100_000, seed=42, antithetic=True)
 print(mc.price, mc.standard_error, mc.confidence_interval)
+
+from quant_pricing import (YieldCurve, HullWhiteModel, black_swaption_price,
+                           jamshidian_swaption_price, PAYER)
+
+curve = YieldCurve.from_zero_rates([1.0, 5.0, 10.0], [0.03, 0.035, 0.04])  # continuous zero rates
+black = black_swaption_price(curve, 5.0, 5.0, 0.04, 0.20, PAYER, payments_per_year=2)
+model = HullWhiteModel(curve, mean_reversion=0.05, volatility=0.01)
+hw = jamshidian_swaption_price(model, 5.0, 5.0, 0.04, PAYER, payments_per_year=2)
 ```
 
-Conventions: rates, dividend yields and volatilities as decimals, time in years; vega per unit of volatility, theta per year (∂V/∂t), rho per unit of rate. Monte Carlo settings are keyword-only and the seed is mandatory. See [python/README.md](python/README.md) and [docs/theory.md](docs/theory.md).
+Conventions: rates, dividend yields and volatilities as decimals, time in years; vega per unit of volatility, theta per year (∂V/∂t), rho per unit of rate. Monte Carlo settings are keyword-only and the seed is mandatory. Rates: zero rates continuously compounded, swaption type `"payer"`/`"receiver"`, Black volatility lognormal, Hull-White volatility absolute (0.01 = 100 bp). See [python/README.md](python/README.md) and [docs/theory.md](docs/theory.md).
 
 ### C# (Phase 5)
 

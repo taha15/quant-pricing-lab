@@ -1,0 +1,153 @@
+{
+  "model": "rates",
+  "version": 1,
+  "conventions": "Times in years, rates as decimals. Curves are given by pillar tenors and continuously compounded zero rates (DF = exp(-z T)) and use log-linear interpolation on discount factors with a pillar (0, 1) added and flat-forward extrapolation after the last pillar. forward_rate is simply compounded. Swaps: single curve, start at the option expiry, fixed leg paid payments_per_year times a year, accruals = differences of payment times. swaption_type is 'payer' or 'receiver'; prices are per 'notional' (default 1). Hull-White: 'model' gives mean_reversion (a) and volatility (sigma, absolute). Each case names the API function in 'function', the curve in 'curve', and its keyword arguments in 'inputs'; 'expected.value' is the reference output. Tolerance 'absolute': |actual - expected| <= value.",
+  "curves": {
+    "upward": {
+      "tenors": [0.5, 1.0, 2.0, 3.0, 5.0, 7.0, 10.0, 15.0, 20.0, 30.0],
+      "zero_rates": [0.030, 0.031, 0.033, 0.034, 0.036, 0.037, 0.038, 0.039, 0.0395, 0.040]
+    },
+    "flat_6": {
+      "tenors": [1.0, 30.0],
+      "zero_rates": [0.06, 0.06]
+    }
+  },
+  "cases": [
+    {
+      "id": "curve_df_pillar",
+      "description": "Discount factor at a pillar reprices the input zero rate.",
+      "function": "discount_factor",
+      "curve": "upward",
+      "inputs": {"t": 5.0},
+      "expected": {"value": 0.835270211411272},
+      "tolerance": {"type": "absolute", "value": 1e-14},
+      "source": "Definition: exp(-0.036 * 5)."
+    },
+    {
+      "id": "curve_df_between_pillars",
+      "description": "Log-linear interpolation halfway between the 1y and 2y pillars.",
+      "function": "discount_factor",
+      "curve": "upward",
+      "inputs": {"t": 1.5},
+      "expected": {"value": 0.9526573393058348},
+      "tolerance": {"type": "absolute", "value": 1e-14},
+      "source": "Closed form: exp(-(0.5 * 0.031 * 1 + 0.5 * 0.033 * 2)) = exp(-0.0485)."
+    },
+    {
+      "id": "curve_df_extrapolated",
+      "description": "Flat-forward extrapolation 10 years beyond the last pillar.",
+      "function": "discount_factor",
+      "curve": "upward",
+      "inputs": {"t": 40.0},
+      "expected": {"value": 0.1998876140751445},
+      "tolerance": {"type": "absolute", "value": 1e-14},
+      "source": "Closed form: last-segment forward (0.040 * 30 - 0.0395 * 20) / 10 = 0.041, DF = exp(-1.2 - 0.041 * 10) = exp(-1.61)."
+    },
+    {
+      "id": "curve_zero_rate_before_first_pillar",
+      "description": "Before the first pillar the zero rate is flat at the first pillar's rate.",
+      "function": "zero_rate",
+      "curve": "upward",
+      "inputs": {"t": 0.25},
+      "expected": {"value": 0.03},
+      "tolerance": {"type": "absolute", "value": 1e-14},
+      "source": "Log-linear interpolation between (0, ln 1 = 0) and (0.5, -0.015) gives ln DF = -0.03 t."
+    },
+    {
+      "id": "curve_forward_rate_1y_2y",
+      "description": "Simply compounded forward rate between two pillars.",
+      "function": "forward_rate",
+      "curve": "upward",
+      "inputs": {"start": 1.0, "end": 2.0},
+      "expected": {"value": 0.035619708799623284},
+      "tolerance": {"type": "absolute", "value": 1e-14},
+      "source": "Definition: (DF(1) / DF(2) - 1) / 1 = exp(0.066 - 0.031) - 1."
+    },
+    {
+      "id": "swap_rate_flat_curve",
+      "description": "Forward swap rate on a flat 6 % continuous curve, semi-annual fixed leg.",
+      "function": "forward_swap_rate",
+      "curve": "flat_6",
+      "inputs": {"expiry": 5.0, "swap_tenor": 3.0, "payments_per_year": 2},
+      "expected": {"value": 0.060909067907033876},
+      "tolerance": {"type": "absolute", "value": 1e-14},
+      "source": "Closed form 2 (e^{0.03} - 1) (the semi-annual rate equivalent to 6 % continuous); Hull quotes 6.0909 %."
+    },
+    {
+      "id": "black_swaption_hull_example",
+      "description": "Hull's European swaption example: 5y into 3y payer, strike 6.2 %, vol 20 %, notional 100.",
+      "function": "black_swaption_price",
+      "curve": "flat_6",
+      "inputs": {"expiry": 5.0, "swap_tenor": 3.0, "strike": 0.062, "volatility": 0.2, "swaption_type": "payer", "payments_per_year": 2, "notional": 100.0},
+      "expected": {"value": 2.07},
+      "tolerance": {"type": "absolute", "value": 0.005},
+      "source": "J. C. Hull, Options, Futures, and Other Derivatives, chapter 'Interest rate derivatives: the standard market models', European swaption example (value $2.07 million, rounded to 2 decimals)."
+    },
+    {
+      "id": "hw_zero_coupon_fits_curve",
+      "description": "Hull-White P(0, T) equals the curve's discount factor between pillars.",
+      "function": "zero_coupon_bond_price",
+      "curve": "upward",
+      "model": {"mean_reversion": 0.05, "volatility": 0.01},
+      "inputs": {"t": 0.0, "maturity": 12.3},
+      "expected": {"value": 0.6223205284019417},
+      "tolerance": {"type": "absolute", "value": 1e-14},
+      "source": "Exact fit to the initial curve; curve value by closed form exp(-(0.54 * 0.038 * 10 + 0.46 * 0.039 * 15))."
+    },
+    {
+      "id": "hw_swaption_zero_volatility",
+      "description": "Hull-White with sigma = 0: the swaption is worth its intrinsic value on the forward swap rate.",
+      "function": "jamshidian_swaption_price",
+      "curve": "flat_6",
+      "model": {"mean_reversion": 0.1, "volatility": 0.0},
+      "inputs": {"expiry": 2.0, "swap_tenor": 5.0, "strike": 0.05, "swaption_type": "payer", "payments_per_year": 1},
+      "expected": {"value": 0.04400164494981923},
+      "tolerance": {"type": "absolute", "value": 1e-14},
+      "source": "Closed form A (S - K) with A = sum_{k=3..7} e^{-0.06 k} and S = e^{0.06} - 1 (flat curve, annual payments)."
+    },
+    {
+      "id": "hw_swaption_5x5_payer",
+      "description": "Hull-White European payer swaption, 5y into 5y semi-annual, strike 4 %.",
+      "function": "jamshidian_swaption_price",
+      "curve": "upward",
+      "model": {"mean_reversion": 0.05, "volatility": 0.01},
+      "inputs": {"expiry": 5.0, "swap_tenor": 5.0, "strike": 0.04, "swaption_type": "payer", "payments_per_year": 2},
+      "expected": {"value": 0.02758974535061464},
+      "tolerance": {"type": "absolute", "value": 1e-11},
+      "source": "Independent numerical integration of the payoff over the Gaussian state under the 5y-forward measure (Simpson, 6400 intervals on the in-the-money side; swaption_by_integration in python/tests/test_hull_white.py), not Jamshidian's decomposition. Quadrature error below 1e-14 at 6400 intervals."
+    },
+    {
+      "id": "hw_swaption_5x5_receiver",
+      "description": "Same swaption, receiver side.",
+      "function": "jamshidian_swaption_price",
+      "curve": "upward",
+      "model": {"mean_reversion": 0.05, "volatility": 0.01},
+      "inputs": {"expiry": 5.0, "swap_tenor": 5.0, "strike": 0.04, "swaption_type": "receiver", "payments_per_year": 2},
+      "expected": {"value": 0.026156875733003737},
+      "tolerance": {"type": "absolute", "value": 1e-11},
+      "source": "Independent numerical integration, as hw_swaption_5x5_payer."
+    },
+    {
+      "id": "hw_swaption_1x5_receiver",
+      "description": "Short expiry, out-of-the-money receiver, annual payments.",
+      "function": "jamshidian_swaption_price",
+      "curve": "upward",
+      "model": {"mean_reversion": 0.05, "volatility": 0.01},
+      "inputs": {"expiry": 1.0, "swap_tenor": 5.0, "strike": 0.035, "swaption_type": "receiver", "payments_per_year": 1},
+      "expected": {"value": 0.009360251637482985},
+      "tolerance": {"type": "absolute", "value": 1e-11},
+      "source": "Independent numerical integration, as hw_swaption_5x5_payer."
+    },
+    {
+      "id": "hw_swaption_2x10_payer",
+      "description": "Long underlying swap, out-of-the-money payer, annual payments.",
+      "function": "jamshidian_swaption_price",
+      "curve": "upward",
+      "model": {"mean_reversion": 0.05, "volatility": 0.01},
+      "inputs": {"expiry": 2.0, "swap_tenor": 10.0, "strike": 0.05, "swaption_type": "payer", "payments_per_year": 1},
+      "expected": {"value": 0.009130857348637497},
+      "tolerance": {"type": "absolute", "value": 1e-11},
+      "source": "Independent numerical integration, as hw_swaption_5x5_payer."
+    }
+  ]
+}

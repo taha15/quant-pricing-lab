@@ -300,7 +300,7 @@ Tests: `python/tests/test_monte_carlo.py` and `python/tests/test_shared_monte_ca
 > `monte_carlo.py` prices a European call or put by simulation under the same model as Black-Scholes. It samples the terminal spot directly from the exact solution of the GBM, one normal draw per path, averages the discounted payoffs, and returns not just a price but a `MonteCarloResult` with the standard error, a 95 % confidence interval and the path counts. Antithetic variates are an option, the seed is mandatory so every run is reproducible, and the tests check that the price is within 4 standard errors of the closed form and that the error falls like 1/√N.
 
 **2. Purpose and place in the project**
-> It introduces the simulation method on a problem whose answer is known, so the method itself can be validated: Black-Scholes is the reference. It depends on `black_scholes.py` only (validation helpers, `is_deterministic`, and `price` for the deterministic case and as the convergence reference). Nothing depends on it yet; the same engine is the starting point for path-dependent products and for checking Hull-White prices in Phase 4, and it will be ported to C# in Phase 5.
+> It introduces the simulation method on a problem whose answer is known, so the method itself can be validated: Black-Scholes is the reference. It depends on `black_scholes.py` only (validation helpers, `is_deterministic`, and `price` for the deterministic case and as the convergence reference). Its result type, statistics and settings validation are reused by the Hull-White Monte Carlo of Phase 4 (`hull_white.monte_carlo_swaption_price`); the engine is the starting point for path-dependent products, and it will be ported to C# in Phase 5.
 
 **3. Inputs, outputs and API**
 > `monte_carlo_price(spot, strike, rate, dividend_yield, volatility, expiry, option_type, *, num_paths, seed, antithetic=False) -> MonteCarloResult`.
@@ -390,125 +390,248 @@ Tests: `python/tests/test_monte_carlo.py` and `python/tests/test_shared_monte_ca
 
 ## Phase 4: Interest rates
 
-### Module `rates/curve`
+How the modules fit in:
+
+```
+yield_curve.py   YieldCurve: DF(t), zero, forward rates
+      ▲
+      ├──────── swaption.py     schedule, annuity, forward swap rate,
+      │                         black_formula, black_swaption_price
+      │              ▲
+      └──────── hull_white.py   HullWhiteModel, bonds, bond options,
+                                Jamshidian swaption, exact Monte Carlo
+                                (also reuses monte_carlo.py: result type, statistics)
+```
+
+The planned names `rates/curve`, `rates/swaption_black`, `rates/hull_white` became the flat modules `yield_curve`, `swaption`, `hull_white` (ADR-012). Tests: `python/tests/test_yield_curve.py`, `test_swaption.py`, `test_hull_white.py`, `test_shared_rates_cases.py` (shared cases in `tests/shared/rates_cases.json`). Example: `examples/rates_example.py`. Run from the repository root:
+`PYTHONPATH=python python3 -m unittest discover -s python/tests` (130 tests, of which 63 are new in Phase 4).
+
+### Module `yield_curve` (planned as `rates/curve`)
 
 **1. 30-second pitch**
-> TODO (Phase 4).
+> `yield_curve.py` turns a handful of pillar discount factors, or zero rates, into a function of time: discount factor, zero rate, forward rate at any date. It is an immutable `YieldCurve` object, validated once at construction, that interpolates linearly in the log of the discount factor, which means the instantaneous forward rate is constant between pillars, and extrapolates with a flat forward. Every rates function in the lab takes it as input.
 
 **2. Purpose and place in the project**
-> TODO (Phase 4): discount factors, zero and forward rates from input instruments; used by `swaption_black` and `hull_white`.
+> Swaptions need discount factors at every payment date, and Hull-White needs today's curve P(0, T) to fit. Both call `curve.discount_factor(t)`. It depends only on `black_scholes.check_real_number` (shared validation) and the standard library. It does not build the curve from market instruments (no bootstrapping): the pillars are inputs, and "the curve reprices its inputs" means the pillar values come back exactly.
 
 **3. Inputs, outputs and API**
-> TODO (Phase 4): curve construction inputs, query methods, compounding and day-count conventions.
+> `YieldCurve(tenors, discount_factors)` or `YieldCurve.from_zero_rates(tenors, zero_rates)` with DF = exp(−z T). Tenors in years, > 0, strictly increasing; DF > 0 (negative rates allowed).
+> Methods: `discount_factor(t)`, `zero_rate(t)` (continuously compounded), `forward_rate(start, end)` (simply compounded, (DF(s)/DF(e) − 1)/(e − s)), `instantaneous_forward_rate(t)`. All take t ≥ 0 in years; no day count, no calendar.
+> Attributes `tenors`, `discount_factors` are tuples (read-only in practice).
 
 **4. Code structure and call flow**
-> TODO (Phase 4): curve object vs functions, interpolation helper.
+> One file: `_as_float_list` and `check_time` (validation), the class with the two constructors, three private helpers and four public methods.
+> Call flow: `discount_factor(t)` → `check_time` → `_log_discount_factor(t)` → `_segment(t)` (binary search with `bisect_right`, capped at the last segment) → `_segment_forward(i)` → ln DF_i − f_i (t − t_i) → `exp`. `zero_rate`, `instantaneous_forward_rate` and `forward_rate` use the same helpers.
+> Dependencies: `math`, `bisect` (binary search); `check_real_number` from `black_scholes`.
 
 **5. Algorithm**
-> TODO (Phase 4).
+> 1. Construction: validate, prepend the pillar (0, DF = 1), store times and ln DF as tuples.
+> 2. Query at t: find the segment i with t_i ≤ t < t_{i+1} (last segment if t is beyond the last pillar).
+> 3. f_i = (ln DF_i − ln DF_{i+1}) / (t_{i+1} − t_i).
+> 4. ln DF(t) = ln DF_i − f_i (t − t_i); DF = exp of that. The same line extrapolates after the last pillar.
 
 **6. Design choices and rejected alternatives**
-> TODO (Phase 4): interpolation scheme and the quantity interpolated (discount factors, zero rates, log discount factors); immutable object vs functions.
+> - **Log-linear on DF** (ADR-013): reprices the pillars, DF always positive, piecewise-constant forwards that you can read in a table, local (a pillar only moves its two segments). Rejected: linear on zero rates (sawtooth forwards), linear on DF (negative forwards), cubic splines (non-local, overshoot, harder to explain), monotone convex (better but a long algorithm).
+> - **Immutable object rather than functions on two lists**: validation once, no inconsistent lists passed around, a clear type to check in the other modules (`validate_curve`).
+> - **Flat-forward extrapolation**: the same formula as interpolation, so no special case; with one pillar the curve is flat.
+> - **Store ln DF, not DF**: the interpolated quantity is computed once.
+> - **No bootstrapping**: out of the phase's scope (pricing swaptions on a given curve).
 
 **7. Error handling, validation and edge cases**
-> TODO (Phase 4): extrapolation, negative rates, non-monotone discount factors, unsorted inputs.
+> - Construction: `TypeError` if `tenors`/`discount_factors` are not lists or tuples, or contain non-numbers (including `bool`); `ValueError` for empty or different lengths, tenor ≤ 0, tenors not strictly increasing, DF ≤ 0, NaN/∞.
+> - Queries: `ValueError` for t < 0; `forward_rate` also needs end > start.
+> - t = 0: DF = 1; `zero_rate(0)` returns the limit (first segment's forward) instead of 0/0.
+> - Negative rates: accepted (DF > 1); negative forwards on a segment are accepted too.
+> - At a pillar the instantaneous forward jumps; the right-hand value is returned (documented).
 
 **8. Tests and what they prove**
-> TODO (Phase 4): the curve reprices its input instruments.
+> `test_yield_curve.py` (16 tests): (a) **repricing**: DF and zero rates exact at the pillars, DF(0) = 1, both constructors agree; (b) **interpolation**: DF between pillars equals the hand-computed DF_i^{1−w} DF_{i+1}^w, forwards constant on a segment, first segment starts from today; (c) **monotonicity**: DF decreasing on a fine grid with positive rates; negative rates allowed; (d) **extrapolation**: flat forward after the last pillar, single pillar = flat curve; (e) **forward rates**: definition and consistency with zero rates; (f) **invalid inputs**.
+> Shared cases (5 in `rates_cases.json`): closed forms such as exp(−0.0485) for DF(1.5).
+> They do **not** prove that log-linear is a good choice for risk (smoothness), nor anything about bootstrapping or day counts, which do not exist here.
 
 **9. Performance and complexity**
-> TODO (Phase 4).
+> Construction O(n); each query O(log n) (binary search) plus one `exp`. Negligible next to the pricers: the whole test file runs in a few milliseconds.
 
 **10. Limitations and extensions**
-> TODO (Phase 4).
+> Single curve; no day count or calendar; forwards discontinuous at pillars; no bootstrapping and no bucketed risk. Extensions: bootstrapping from deposits and swaps, OIS discounting with a separate projection curve, monotone-convex interpolation, curve sensitivities (bump-and-reprice per pillar).
 
 **11. Likely interview questions**
-> TODO (Phase 4).
+
+- **What is the difference between a zero rate, a forward rate and a discount factor?**
+  > DF(t) is the price today of 1 paid at t. The zero rate is the constant rate that gives this price, DF = e^{−z t}. A forward rate is the rate you can lock in today for a future period, implied by the ratio DF(s)/DF(e).
+- **Why interpolate the log of the discount factor?**
+  > Because linear ln DF means a constant instantaneous forward on each segment: simple, positive DFs, and the forwards can be read directly. It is local and reprices the pillars.
+- **What happens beyond the last pillar?**
+  > The last segment's forward is kept constant, so DF keeps decaying exponentially. It is an assumption, not market information.
+- **Why is the curve a class and not a function?**
+  > The pillars are validated once and stored immutably; every pricer receives one object, and its type can be checked. A function on two lists would revalidate at each call and allow mismatched lists.
+- **Can your curve have negative rates?**
+  > Yes: DF > 1 is accepted; only DF ≤ 0 is rejected because the log must exist.
+- **How do you find the segment, and why not a loop?**
+  > `bisect_right` on the sorted pillar times: O(log n), standard library, and it handles the "pillar belongs to the segment on its right" convention.
 
 **12. Trick question**
-> TODO (Phase 4).
+> *"Your curve is exact at the pillars. Does that mean it reprices the swaps it was built from?"* Not necessarily: here the pillars **are** the inputs (discount factors), so repricing is trivially exact. A curve bootstrapped from swaps reprices them only if the interpolation used during the bootstrap is the one used afterwards, because a swap depends on DFs between pillars. Changing the interpolation after bootstrapping would silently misprice the input swaps.
 
-### Module `rates/swaption_black`
+### Module `swaption` (planned as `rates/swaption_black`)
 
 **1. 30-second pitch**
-> TODO (Phase 4).
+> `swaption.py` prices a European payer or receiver swaption with Black's formula on the forward swap rate. It builds the fixed-leg schedule, computes the annuity (the sum of discounted accrual fractions), the forward swap rate (floating leg value over annuity), and applies Black-76: a payer is a call on the swap rate, a receiver a put, both multiplied by the annuity. It is checked against Hull's textbook example and payer-receiver parity.
 
 **2. Purpose and place in the project**
-> TODO (Phase 4).
+> The market-standard pricer for European swaptions and the first rates product of the lab. It depends on `yield_curve` (discount factors) and `black_scholes` (`norm_cdf`, validation). `hull_white.py` reuses its schedule, accruals, validation and `black_formula` (for zero-coupon bond options), and compares its zero-volatility limit to `black_swaption_price` with σ = 0.
 
 **3. Inputs, outputs and API**
-> TODO (Phase 4): payer/receiver flag, schedule inputs, curve dependency.
+> `black_swaption_price(curve, expiry, swap_tenor, strike, volatility, swaption_type, payments_per_year=1, notional=1.0) -> float`.
+> `expiry` = option expiry = swap start (years); `swap_tenor` in years; `strike` the fixed rate (decimal); `volatility` the lognormal Black volatility; `swaption_type` `"payer"` (right to pay fixed) or `"receiver"` (constants `PAYER`, `RECEIVER`); `payments_per_year` the fixed-leg frequency; price per `notional`.
+> Building blocks, also public: `fixed_leg_schedule(expiry, swap_tenor, payments_per_year)`, `annuity(curve, ...)`, `forward_swap_rate(curve, ...)`, `black_formula(forward, strike, volatility, expiry, option_type)` (undiscounted).
 
 **4. Code structure and call flow**
-> TODO (Phase 4).
+> One file, four blocks: constants (`PAYER`, `RECEIVER`, `WHOLE_NUMBER_TOLERANCE`); validation (`validate_curve`, `validate_swap_terms`, `validate_swaption_type`); swap building blocks (`fixed_leg_schedule`, `accrual_fractions`, `annuity`, `forward_swap_rate`); Black (`black_formula`, `black_swaption_price`).
+> Call flow: `black_swaption_price` → `validate_swaption_type`, notional check → `annuity` (→ `validate_curve` → `fixed_leg_schedule` → `validate_swap_terms` → `accrual_fractions` → `curve.discount_factor`) → `forward_swap_rate` → `black_formula` (call for payer, put for receiver) → × annuity × notional.
+> Dependencies: `math`; `norm_cdf`, `CALL`, `PUT`, `check_real_number` from `black_scholes`; `YieldCurve`, `check_time` from `yield_curve`.
 
 **5. Algorithm**
-> TODO (Phase 4): annuity, forward swap rate, Black payer/receiver formula.
+> 1. Schedule T_i = T_0 + i/m, i = 1..n, last date = T_0 + tenor exactly; τ_i = T_i − T_{i−1}.
+> 2. A = Σ τ_i DF(T_i) (exact sum with `fsum`).
+> 3. S = (DF(T_0) − DF(T_n)) / A.
+> 4. d1 = (ln(S/K) + σ²T_0/2)/(σ√T_0), d2 = d1 − σ√T_0; payer = A[S Φ(d1) − K Φ(d2)], receiver = A[K Φ(−d2) − S Φ(−d1)]; intrinsic value if σ√T_0 = 0.
+> 5. × notional.
 
 **6. Design choices and rejected alternatives**
-> TODO (Phase 4): lognormal Black vs normal (Bachelier) model.
+> - **Black on the swap rate under the annuity measure**: the market convention and the roadmap's requirement. Rejected for now: Bachelier (normal model, the EUR market quote today, handles negative rates; a one-function extension), shifted lognormal, SABR (smile).
+> - **A separate `black_formula(F, K, σ, T)`** rather than calling `black_scholes.price` with a fake spot: the swaption is an option on a forward, and the same function prices Hull-White bond options. Its agreement with Black-Scholes when F = S e^{(r−q)T} is tested.
+> - **Building blocks public**: annuity and swap rate are useful on their own (and printed in the example), and Hull-White reuses them.
+> - **Positional arguments in market order, flags as strings** (`"payer"`/`"receiver"`), consistent with `"call"`/`"put"` in Phase 2.
+> - **Equal periods only** (whole number of periods): no stub logic to explain or test.
 
 **7. Error handling, validation and edge cases**
-> TODO (Phase 4): low or negative forward rates under a lognormal model.
+> - `TypeError`: curve not a `YieldCurve`; non-numeric inputs; `payments_per_year` not an `int` (or a `bool`).
+> - `ValueError`: expiry < 0, swap_tenor ≤ 0, payments_per_year < 1, tenor × frequency not a whole number (tolerance 1e-9 for binary rounding such as 0.3 × 10), unknown swaption type, notional ≤ 0, strike ≤ 0, volatility < 0, and a forward swap rate ≤ 0 (lognormal model undefined; tested with a negative-rate curve).
+> - σ = 0 or expiry 0: intrinsic value A·max(±(S − K), 0), continuous with σ = 1e-8.
+> - Very large σ: payer → A·S, receiver → A·K (tested).
 
 **8. Tests and what they prove**
-> TODO (Phase 4): cited reference price, payer-receiver parity.
+> `test_swaption.py` (16 tests): (a) **schedule and annuity**: dates, accruals, annuity as a sum of discounted accruals; (b) **forward swap rate**: on a flat continuous 6 % curve it equals m(e^{0.06/m} − 1), the rate with the fixed leg's compounding (closed form), and the forward swap at S has zero value; (c) **cited reference**: Hull's example (flat 6 %, 5y into 3y semi-annual, K = 6.2 %, σ = 20 %, notional 100): S = 6.0909 % and value 2.07, the code gives 2.0710; (d) **parity** payer − receiver = A(S − K) on a grid, ATM payer = receiver; (e) **limits**: zero volatility/expiry, small σ continuity, large σ, linearity in notional, monotonicity in σ and K; (f) **Black formula vs Black-Scholes**; (g) **invalid inputs**, including a negative forward swap rate.
+> Shared cases: forward swap rate on the flat curve (closed form) and Hull's example (tolerance 0.005, the rounding of 2.07).
+> They do **not** prove that 20 % is the right volatility, anything about the smile, or correctness of conventions not implemented (day counts, spot lag, cash settlement).
 
 **9. Performance and complexity**
-> TODO (Phase 4).
+> O(n) in the number of fixed payments (n discount factors, each O(log pillars)). Measured: about 34 µs for a 5y×5y semi-annual swaption (AMD EPYC, Python 3.12).
 
 **10. Limitations and extensions**
-> TODO (Phase 4).
+> Lognormal only (fails for S ≤ 0), one flat volatility (no smile/cube), single curve, no day count or calendar, equal periods, physical settlement. Extensions: Bachelier and shifted-lognormal formulas, implied volatility for swaptions (reuse the Phase 2 solver idea), SABR smile, multi-curve, Greeks (delta to the swap rate, vega).
 
 **11. Likely interview questions**
 
 - **Why is a European swaption priced with Black's formula, and what is the role of the annuity?**
-  > TODO (Phase 4).
+  > At expiry a payer swaption pays A(T_0)·max(S(T_0) − K, 0). Using the annuity as numeraire, the forward swap rate (a traded quantity over the annuity) is a martingale, so the price is A(0)·E^A[max(S − K, 0)]. If S is lognormal under that measure, the expectation is Black's call formula. The annuity converts swap-rate points into money and replaces the discount factor.
+- **Is a payer swaption a call or a put?**
+  > A call on the swap rate (you gain when rates rise), equivalently a put on a coupon bond with strike par. Hull-White uses the second view.
+- **What is payer-receiver parity?**
+  > Payer − receiver = A(S − K), the value of the forward payer swap: long a payer and short a receiver with the same strike is the swap itself. ATM, they are equal.
+- **Why did you write `black_formula` instead of reusing `price` from Black-Scholes?**
+  > The underlying is a forward, not a spot with a dividend yield; Black-76 on F is the natural object, it is three lines, and it also serves the Hull-White bond option. A test checks it equals Black-Scholes when F is the forward of a spot.
+- **What breaks with negative rates?**
+  > The lognormal model needs S > 0 and K > 0: ln(S/K) does not exist otherwise. The code raises `ValueError`. The fixes are Bachelier (normal) or a shifted lognormal.
+- **Why is the swap rate floating leg / annuity?**
+  > In a single-curve world a floating leg paying the forward rate on each period is worth DF(T_0) − DF(T_n) (borrow 1 at T_0, repay at T_n). S is the fixed rate that makes the fixed leg, S·A, equal to it.
 
 **12. Trick question**
-> TODO (Phase 4).
+> *"Your Black swaption price uses DF(T_0) nowhere outside the swap rate. Where is the discounting?"* Inside the annuity: A(0) = Σ τ_i DF(T_i) is today's price of the numeraire. Multiplying the undiscounted Black value by A is the discounting; multiplying additionally by DF(T_0) would discount twice.
 
-### Module `rates/hull_white`
+### Module `hull_white` (planned as `rates/hull_white`)
 
 **1. 30-second pitch**
-> TODO (Phase 4).
+> `hull_white.py` implements the Hull-White one-factor short-rate model fitted exactly to today's curve. With a mean reversion a and a normal volatility σ, it gives zero-coupon bond prices at any future date and state, closed-form options on zero-coupon bonds, and European swaptions by Jamshidian's decomposition: find the one state where the strike coupon bond is worth par, and the swaption becomes a sum of bond options. A Monte Carlo pricer that samples the state and the discount factor exactly at expiry validates the closed form. Bermudans are deliberately deferred.
 
 **2. Purpose and place in the project**
-> TODO (Phase 4).
+> It is the first term-structure model of the lab: unlike Black, it prices all swaptions (and later Bermudans) consistently from two parameters and the curve. It depends on `yield_curve` (P(0, T)), `swaption` (schedule, accruals, `black_formula`, validation), `monte_carlo` (result type, mean/standard error, settings validation) and `black_scholes` (validation, CALL/PUT). Nothing depends on it yet; a Bermudan tree and the C# port would.
 
 **3. Inputs, outputs and API**
-> TODO (Phase 4): model parameters (mean reversion, volatility), curve input, products priced.
+> `HullWhiteModel(curve, mean_reversion, volatility)`: frozen dataclass, a > 0 per year, σ ≥ 0 absolute (0.01 = 100 bp per √year).
+> `zero_coupon_bond_price(model, t, maturity, state=0.0)`: P(t, T | x(t) = state); at t = 0 it is the curve's DF.
+> `zero_coupon_bond_option_price(model, expiry, bond_maturity, strike, option_type)`: today's price of a call/put (`"call"`/`"put"`) on the zero-coupon bond.
+> `jamshidian_swaption_price(model, expiry, swap_tenor, strike, swaption_type, payments_per_year=1, notional=1.0) -> float`: same swap conventions as `black_swaption_price`.
+> `monte_carlo_swaption_price(..., *, num_paths, seed) -> MonteCarloResult`: same product, keyword-only settings, as in Phase 3.
 
 **4. Code structure and call flow**
-> TODO (Phase 4).
+> One file, four blocks. (1) Constants for the root search and `HullWhiteModel` with its deterministic building blocks: `bond_sensitivity` B(t,T), `state_variance` Var x(t), `integrated_variance` V(t,T), `state_integral_covariance` C(t). (2) Bonds: `bond_price_coefficients` (A, B such that P = A e^{−Bx}), `zero_coupon_bond_price`, `zero_coupon_bond_option_price`. (3) Jamshidian: `validate_swaption_inputs`, `coupon_bond_cashflows`, `coupon_bond_terms`, `coupon_bond_value`, `critical_state`, `jamshidian_swaption_price`. (4) Monte Carlo: `StateDiscountSampler` (frozen dataclass with `for_date` and `sample`), `monte_carlo_swaption_price`.
+> Call flow (Jamshidian): `jamshidian_swaption_price` → `validate_swaption_inputs` → `coupon_bond_cashflows` (→ `fixed_leg_schedule`, `accrual_fractions`) → `coupon_bond_terms` (→ `bond_price_coefficients` per cash flow) → `critical_state` (→ `coupon_bond_value` repeatedly) → for each cash flow `zero_coupon_bond_price` at x* and `zero_coupon_bond_option_price` (→ `black_formula`) → `fsum` × notional.
+> Call flow (Monte Carlo): validation → zero-variance shortcut → `coupon_bond_terms` → `StateDiscountSampler.for_date` → `random.Random(seed)` → per path `sample` and `coupon_bond_value` → `mean_and_standard_error` → `MonteCarloResult`.
+> Dependencies: `math` (exp, expm1, sqrt, fsum), `random` (generator, as in Phase 3), `dataclasses`.
 
 **5. Algorithm**
-> TODO (Phase 4): fit to the initial curve, zero-coupon bond price, European swaption (e.g. Jamshidian's decomposition), Bermudan lattice if in scope.
+> Jamshidian:
+> 1. Coupon bond: c_i = K τ_i at T_i, plus 1 at T_n.
+> 2. Precompute (c_i A_i, B_i) so that the coupon bond at expiry is Σ c_i A_i e^{−B_i x}.
+> 3. Bracket x*: start [−1, 1], double until bond > 1 on the left and < 1 on the right (≤ 10 doublings).
+> 4. Bisect until the bracket is narrower than 1e-14 (about 48 steps).
+> 5. Strikes X_i = P(T_0, T_i | x*).
+> 6. Payer = Σ c_i ZBPut(T_0, T_i, X_i); receiver = Σ c_i ZBCall; × notional. Each bond option is P(0,T_0)·Black(P(0,T_i)/P(0,T_0), X_i, σ_P) with σ_P = B(T_0,T_i)·√Var x(T_0).
+> Monte Carlo: per path, x = √Var x · Z1, ∫x = C/√Var x · Z1 + √(V − C²/Var x) · Z2, discount = P(0,T_0) e^{−V/2} e^{−∫x}, sample = discount · max(±(1 − coupon bond(x)), 0); mean, SE, 95 % interval.
 
 **6. Design choices and rejected alternatives**
-> TODO (Phase 4): Jamshidian vs numerical integration vs Monte Carlo; trinomial tree vs PDE vs regression for Bermudans; scope cut if any.
+> - **State x = r − φ, formulas only in P(0, ·)** (ADR-014): the fit to the curve is exact by construction and no θ(t) or f(0,t) is needed (those are discontinuous with a log-linear curve). Rejected: the textbook r-formulation with θ(t).
+> - **Jamshidian for European swaptions**: exact, fast (0.2 ms), and explainable in one sentence ("in one factor, all bonds move together"). Rejected as the pricer: numerical integration over x (kept as the independent test reference), Monte Carlo (kept as validation), a tree (deferred with Bermudans).
+> - **Bisection for x\***, not Newton: the coupon bond is monotone in x, so bisection on a doubling bracket cannot fail and needs no derivative; 48 steps is cheap.
+> - **Precomputed (A_i, B_i)**: the expensive part (curve lookups, variances) is done once per cash flow, not at each root-search step or path.
+> - **Reuse rather than re-implement**: `black_formula` for bond options, `MonteCarloResult` and `mean_and_standard_error` for the Monte Carlo, the swap schedule from `swaption.py`. One formula, one place.
+> - **Exact sampling of (x, ∫x) at expiry**: no time grid and no bias for a European payoff (as ADR-008). The discount factor is simulated, not taken from the curve, so the check covers the stochastic discounting too.
+> - **a, σ as inputs, not calibrated**: θ is calibrated to the curve analytically; calibrating a and σ to swaption prices is a separate optimisation, left as an extension.
+> - **Frozen dataclass model** with validation in `__post_init__`: an invalid model cannot exist, and it is immutable like `YieldCurve`.
+> - **Bermudan deferred** (ADR-015), see section 10 and theory section 7.
 
 **7. Error handling, validation and edge cases**
-> TODO (Phase 4): mean reversion close to zero, tree branching changes, root-finding for the critical rate.
+> - Model: `TypeError` if the curve is not a `YieldCurve` or a parameter is not a number; `ValueError` for a ≤ 0 (a = 0 is Ho-Lee, needs other formulas), σ < 0, NaN/∞.
+> - Bonds: `ValueError` for t < 0, maturity < t; options also strike ≤ 0, bond maturity < expiry, unknown type.
+> - Swaptions: `ValueError` for K ≤ 0 (Jamshidian needs positive coupons for monotonicity), notional ≤ 0, unknown type, invalid swap terms; Monte Carlo settings as in Phase 3.
+> - Numerical: `expm1` for B and the variances (accurate for small aτ); V(t,T) still loses about 2·log10(1/(aτ)) digits by cancellation (documented; Ho-Lee limits tested at a = 1e-4). Overflow of `exp` at very negative x returns +∞ in `coupon_bond_value`, which keeps the bracket search correct. Stress-tested (K = 10 and 1e-8, a from 1e-6 to 3, σ up to 20 %): no exception, parity within 4e-14. If no bracket is found within ±1024, `ArithmeticError` (only for absurd inputs).
+> - σ = 0 or expiry 0: the swaption is its intrinsic value on the forward swap rate; the Monte Carlo returns the closed form with SE 0.
 
 **8. Tests and what they prove**
-> TODO (Phase 4): zero-coupon prices match the input curve at t = 0; analytical vs Monte Carlo or tree consistency.
+> `test_hull_white.py` (29 tests):
+> (a) **Fit to the curve**: P(0, T) = DF(T) to 1e-15 at pillars, between, and beyond, for several (a, σ); P(T, T) = 1; σ = 0 gives forward discount factors.
+> (b) **No-arbitrage of the bond formula at t > 0**: P(0,t)·E^t[P(t,T|x)] = P(0,T) to 1e-12, by Simpson integration under the t-forward measure: not a tautology, it checks the convexity term.
+> (c) **Building blocks**: B against its definition, Ho-Lee limits for small a, V and C against Simpson quadrature of their integral definitions.
+> (d) **Bond options**: put-call parity, zero volatility, expiry 0, bond maturing at expiry.
+> (e) **Jamshidian**: agreement within 1e-11 with an **independent pricer written in the test** (Simpson integration of the swap payoff over the Gaussian state, with its own kink search; it uses neither x* nor the bond options) on 5 swaptions × payer/receiver; parity payer − receiver = A(S − K) within 1e-13; Σ c_i X_i = 1; σ → 0 equals Black at zero volatility; expiry 0; monotone in σ; linear in notional.
+> (f) **Monte Carlo**: within 4 SE of Jamshidian on the same grid at 50 000 paths, with SE < 3 % of the price; the simulated discount factor averages to P(0,T); reproducibility by seed; deterministic case; settings validation.
+> (g) **Invalid inputs.**
+> `test_shared_rates_cases.py` (2 tests, 13 shared cases): curve values (closed forms), Hull's swaption, HW fit, HW σ = 0 (closed form), and four HW swaptions whose values come from the independent integration. Those four were also re-derived outside the library with NumPy/SciPy in the textbook r-formulation (Brigo-Mercurio): differences ≤ 3e-15.
+> They do **not** prove that the model fits a real swaption market (no calibration), anything about Bermudans, or accuracy for a → 0 below 1e-4.
 
 **9. Performance and complexity**
-> TODO (Phase 4): root-finding cost for Jamshidian; tree size and backward induction cost if a lattice is built.
+> Jamshidian: O(n · 48) exponentials for the root search plus n bond options, n = number of fixed payments; measured about 0.2 ms for a 5y×5y semi-annual swaption. Monte Carlo: O(N · n); measured 0.34 s for 100 000 paths on the same swaption (AMD EPYC, Python 3.12); memory O(N) for the samples. `test_hull_white.py` runs in about 2.4 s, most of it Monte Carlo.
 
 **10. Limitations and extensions**
-> TODO (Phase 4).
+> One factor (perfectly correlated rates, poor fit to a full swaption matrix); Gaussian rates (negative rates possible, only a normal-model skew); constant a and σ; not calibrated; European exercise only.
+> **Bermudan swaptions (deferred)**: they need the continuation value at each exercise date as a function of the state, so either backward induction on a lattice (Hull-White trinomial tree with curve fitting by forward induction, or a PDE in x) or regression on Monte Carlo paths (Longstaff-Schwartz). Each is a module of its own with its own convergence study; rushing it would break the explainability rule (ADR-015). The European Jamshidian price is the natural test for a future tree.
+> Other extensions: calibration of σ (or piecewise-constant σ(t)) to co-terminal swaptions, two-factor G2++, Greeks.
 
 **11. Likely interview questions**
 
 - **What do mean reversion and volatility represent in Hull-White, and why does the model fit the initial yield curve?**
-  > TODO (Phase 4).
+  > σ is the absolute volatility of the short rate (1 % = 100 bp per √year); a is how fast deviations are pulled back, which damps the volatility of long rates (B(t,T) < T − t). θ(t) is a free function of time, one degree of freedom per maturity, chosen so that E[exp(−∫r)] = P(0,T) for every T. In my code this is built into the bond formula: at t = 0 it returns P(0,T) exactly, for any a and σ.
 - **What is the difference between European and Bermudan exercise, and why do Bermudans need a lattice or a regression method?**
-  > TODO (Phase 4).
+  > European: one exercise date, the value is a single expectation, and Jamshidian gives it in closed form. Bermudan: several dates; at each one the holder exercises if the exercise value beats the continuation value, which is a conditional expectation depending on the state. You need those conditional expectations at every state, which a lattice gives by backward induction and Longstaff-Schwartz approximates by regression.
+- **Explain Jamshidian's trick in one minute.**
+  > A payer swaption is a put on a coupon bond with strike 1. In a one-factor model every zero-coupon bond price is a decreasing function of the same state x, so there is a single x* where the coupon bond equals 1. Setting each zero-coupon strike to its price at x*, the coupon bond is below 1 exactly when every zero is below its strike, so the put on the sum is the sum of puts. Each put has a closed form.
+- **Why does Jamshidian fail in two factors?**
+  > Bond prices are no longer monotone functions of a single variable, so "coupon bond < 1" is not the same event as "each zero < its strike". One uses approximations or numerical integration instead.
+- **Why do you work with x and not r?**
+  > The x process is a mean-zero Ornstein-Uhlenbeck with no θ; all the curve dependence goes into P(0, ·). It avoids differentiating the forward curve, which is discontinuous with log-linear interpolation.
+- **How did you test the closed form if there is no textbook value for your curve?**
+  > Three independent ways: a numerical integration of the payoff over the Gaussian state written in the test (agreement 1e-11), an exact Monte Carlo (within 4 SE), and an external re-derivation in NumPy/SciPy with the textbook formulas (3e-15). Plus invariants: parity, σ → 0 equals intrinsic value, exact fit to the curve.
+- **Why bisection and not Newton for x\*?**
+  > The function is strictly monotone and I can bracket the root, so bisection always converges, with no derivative and no safeguard; 48 steps cost microseconds. Newton would be faster in steps but not measurably in time here.
+- **Why is the simulated discount factor not just P(0, T_0)?**
+  > Because the payoff and the discount factor are correlated: paths with high rates have a high payer payoff and a low discount factor. Using P(0,T_0) would be pricing under the wrong measure; the exact joint sampling of (x, ∫x) keeps the correlation.
+- **Why are Black and Hull-White prices different in your example?**
+  > Different models: Black has a lognormal swap rate, Hull-White a roughly normal one. At the money they agree within 0.3 % with these parameters, but HW gives a skew: more expensive low-strike payers and cheaper high-strike payers than Black at a flat 20 %.
 
 **12. Trick question**
-> TODO (Phase 4).
+> *"Your Hull-White model prices today's zero-coupon bonds perfectly. Haven't you calibrated it, then?"* Only θ(t) is fitted, and it is fitted to the curve, which has nothing to do with volatility. a and σ are free inputs: the model reprices every bond for any a and σ, so bond prices carry no information about them. Calibration of a and σ needs option prices (swaptions or caps), which this phase does not do.
 
 ---
 
