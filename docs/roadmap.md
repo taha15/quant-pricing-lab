@@ -89,13 +89,15 @@ The project is delivered in six phases, one at a time. A phase is done only when
 
 ---
 
-## Phase 4: Interest rates
+## Phase 4: Interest rates ✅ (130 tests passing in total; owner oral validation pending)
+
+> **Status**: code, tests and documentation delivered; the full suite (`PYTHONPATH=python python3 -m unittest discover -s python/tests` from the repository root) was run and passes: 130 tests, of which 63 are new in Phase 4. Modules: `yield_curve.py`, `swaption.py`, `hull_white.py` (flat modules rather than a `rates/` sub-package, ADR-012). Exit criteria, as measured (details in [theory.md](theory.md#7-hull-white-one-factor-phase-4)): the curve returns its pillars exactly; Hull's European swaption example is reproduced (forward swap rate 6.0909 %, value 2.0710 vs 2.07 quoted); Hull-White P(0, T) equals the curve's DF to 1e-15; Jamshidian European swaptions agree with an independent numerical integration within 1e-11 and with an exact Monte Carlo within 4 standard errors (50 000 paths, 10 cases); the shared-case values were also re-derived outside the library with NumPy/SciPy (differences ≤ 3e-15). **Bermudan swaption: deferred** (scope cut, ADR-015 and theory section 7). Done **subject to** the owner validating the oral exit criterion.
 
 **Scope**
 - Simple yield curve: discount factors, zero rates, interpolation (documented choice).
 - European swaption under the Black (lognormal) model, with the annuity as numeraire.
 - Hull-White one-factor model: calibration approach, zero-coupon bond pricing, European swaption (e.g. with Jamshidian's decomposition).
-- Bermudan swaption (trinomial tree or lattice), **only if the scope remains manageable**.
+- Bermudan swaption (trinomial tree or lattice), **only if the scope remains manageable**. → Deferred (ADR-015): documented as the first extension of `hull_white.py`.
 
 **Exit criteria**
 - The curve reprices its input instruments.
@@ -111,7 +113,7 @@ The project is delivered in six phases, one at a time. A phase is done only when
 - The difference between European and Bermudan exercise and why Bermudans need a lattice or a regression method.
 
 **Oral exit criterion**
-- For each of `rates/curve`, `rates/swaption_black` and `rates/hull_white`: in 2 minutes, without rereading the code, the whole module, code included: its purpose and how it uses the curve, the API and conventions (compounding, day counts, payer/receiver), the code structure, the algorithm, the choices made (interpolation, model, swaption method, lattice if built) and the alternatives rejected, including the reasons for any scope cut, input validation and edge cases, what the tests prove and do not prove, and the known limits.
+- For each of `yield_curve`, `swaption` and `hull_white` (planned as `rates/curve`, `rates/swaption_black`, `rates/hull_white`): in 2 minutes, without rereading the code, the whole module, code included: its purpose and how it uses the curve, the API and conventions (compounding, day counts, payer/receiver), the code structure, the algorithm, the choices made (interpolation, model, swaption method, lattice if built) and the alternatives rejected, including the reasons for any scope cut, input validation and edge cases, what the tests prove and do not prove, and the known limits.
 - The phase is not done until this criterion is met.
 
 ---

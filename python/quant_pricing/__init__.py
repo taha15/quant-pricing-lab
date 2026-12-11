@@ -13,9 +13,21 @@ Implemented (Phase 3):
 - ``convergence_study``: Monte Carlo vs Black-Scholes for growing path counts,
   one ``ConvergenceRow`` per run (monte_carlo.py).
 
-Planned: interest-rate models (Black swaptions, Hull-White). The API is
-mirrored by the C# port and validated against shared JSON test cases in
-``tests/shared/``.
+Implemented (Phase 4, interest rates):
+- ``YieldCurve``: discount factors, zero and forward rates, log-linear
+  interpolation on discount factors, flat-forward extrapolation (yield_curve.py).
+- ``fixed_leg_schedule``, ``annuity``, ``forward_swap_rate``, ``black_formula``,
+  ``black_swaption_price``: European payer/receiver swaption under Black's
+  model on the forward swap rate (swaption.py).
+- ``HullWhiteModel``, ``zero_coupon_bond_price``, ``zero_coupon_bond_option_price``,
+  ``jamshidian_swaption_price``, ``monte_carlo_swaption_price``: Hull-White
+  one-factor model fitted to the curve, closed-form bond options, European
+  swaptions by Jamshidian's decomposition, and an exact Monte Carlo check
+  (hull_white.py).
+
+Planned: Bermudan swaptions (deferred, see docs/roadmap.md). The API is
+mirrored by the C# port (Phase 5) and validated against shared JSON test
+cases in ``tests/shared/``.
 """
 
 from .black_scholes import CALL, PUT, price
@@ -27,8 +39,25 @@ from .monte_carlo import (
     convergence_study,
     monte_carlo_price,
 )
+from .yield_curve import YieldCurve
+from .swaption import (
+    PAYER,
+    RECEIVER,
+    annuity,
+    black_formula,
+    black_swaption_price,
+    fixed_leg_schedule,
+    forward_swap_rate,
+)
+from .hull_white import (
+    HullWhiteModel,
+    jamshidian_swaption_price,
+    monte_carlo_swaption_price,
+    zero_coupon_bond_option_price,
+    zero_coupon_bond_price,
+)
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 __all__ = [
     "CALL",
@@ -46,4 +75,17 @@ __all__ = [
     "convergence_study",
     "MonteCarloResult",
     "ConvergenceRow",
+    "YieldCurve",
+    "PAYER",
+    "RECEIVER",
+    "fixed_leg_schedule",
+    "annuity",
+    "forward_swap_rate",
+    "black_formula",
+    "black_swaption_price",
+    "HullWhiteModel",
+    "zero_coupon_bond_price",
+    "zero_coupon_bond_option_price",
+    "jamshidian_swaption_price",
+    "monte_carlo_swaption_price",
 ]

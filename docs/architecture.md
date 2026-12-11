@@ -1,6 +1,6 @@
 # Architecture
 
-> Status: Phase 2 modules (`black_scholes`, `greeks`, `implied_vol`) and the Phase 3 module (`monte_carlo`) are implemented; later modules are still planned and their names may change. This document is updated to match what is actually built.
+> Status: Phase 2 modules (`black_scholes`, `greeks`, `implied_vol`), the Phase 3 module (`monte_carlo`) and the Phase 4 rates modules (`yield_curve`, `swaption`, `hull_white`) are implemented; the C# port is still planned. This document is updated to match what is actually built.
 
 ## Design goals
 
@@ -34,29 +34,40 @@ For each module, this document should let the owner answer the structural part o
 | `greeks.py` | 2 | Implemented | Analytical `delta`, `gamma`, `vega`, `theta`, `rho` (same signature as `price`) |
 | `implied_vol.py` | 2 | Implemented | `implied_volatility`, `arbitrage_bounds`, `ImpliedVolatilityError` |
 | `monte_carlo.py` | 3 | Implemented | `monte_carlo_price` (exact one-step GBM, optional antithetic variates, explicit seed) returning `MonteCarloResult` (price, standard error, 95 % interval); `convergence_study` returning `ConvergenceRow`s |
-| `rates/curve.py` | 4 | Planned | Yield curve: discount factors, zero and forward rates, interpolation |
-| `rates/swaption_black.py` | 4 | Planned | European swaption under the Black model |
-| `rates/hull_white.py` | 4 | Planned | Hull-White 1F: bond prices, European swaption, Bermudan (if in scope) |
+| `yield_curve.py` | 4 | Implemented | `YieldCurve`: discount factors, zero rates, simple and instantaneous forwards; log-linear interpolation on DF, flat-forward extrapolation (ADR-013) |
+| `swaption.py` | 4 | Implemented | `fixed_leg_schedule`, `annuity`, `forward_swap_rate`, `black_formula` (Black-76 on a forward), `black_swaption_price` (payer/receiver) |
+| `hull_white.py` | 4 | Implemented | `HullWhiteModel`, `zero_coupon_bond_price`, `zero_coupon_bond_option_price`, `jamshidian_swaption_price`, `monte_carlo_swaption_price` (ADR-014). Bermudan deferred (ADR-015) |
 
-Dependency graph after Phase 3 (standard library only):
+The rates modules were planned as a `rates/` sub-package and delivered as flat modules (ADR-012).
+
+Dependency graph after Phase 4 (standard library only):
 
 ```
-black_scholes.py  ◄──  greeks.py
-   ▲     ▲                 ▲
-   │     └── implied_vol.py┘   (uses price() and vega())
-   │
-   └──── monte_carlo.py        (uses the validation helpers, is_deterministic()
-                                and price() as the deterministic value and the
-                                convergence reference; random, dataclasses)
+module            depends on (what it uses)
+───────────────   ─────────────────────────────────────────────────────────────
+black_scholes.py  math only
+greeks.py         black_scholes      (validation, d1_d2, norm_cdf/pdf)
+implied_vol.py    black_scholes      (price), greeks (vega)
+monte_carlo.py    black_scholes      (validation, is_deterministic, price); random, dataclasses
+yield_curve.py    black_scholes      (check_real_number); bisect
+swaption.py       black_scholes      (check_real_number, norm_cdf, CALL/PUT)
+                  yield_curve        (YieldCurve, check_time)
+hull_white.py     black_scholes      (check_real_number, CALL/PUT)
+                  yield_curve        (YieldCurve, check_time)
+                  swaption           (black_formula, fixed_leg_schedule, accrual_fractions, validation)
+                  monte_carlo        (MonteCarloResult, Z_95, mean_and_standard_error,
+                                      validate_simulation_settings); random, dataclasses
 ```
 
-Tests live in `python/tests/` and use `unittest` (ADR-007). `test_shared_cases.py` runs the shared JSON cases of `tests/shared/black_scholes_cases.json`; `test_shared_monte_carlo_cases.py` runs `tests/shared/monte_carlo_cases.json` with a statistical tolerance (ADR-011).
+`hull_white.py` reuses rather than re-implements: the Black formula of `swaption.py` for bond options, the schedule and validation of `swaption.py`, and the result type, statistics and settings validation of `monte_carlo.py`.
+
+Tests live in `python/tests/` and use `unittest` (ADR-007). `test_shared_cases.py` runs the shared JSON cases of `tests/shared/black_scholes_cases.json`; `test_shared_monte_carlo_cases.py` runs `tests/shared/monte_carlo_cases.json` with a statistical tolerance (ADR-011); `test_shared_rates_cases.py` runs `tests/shared/rates_cases.json` (curves defined once at the top of the file, absolute tolerances).
 
 ## Planned C# projects (`csharp/`)
 
 | Project | Responsibility |
 |---------|----------------|
-| `QuantPricing` | Class library mirroring the Python modules (`BlackScholes`, `Greeks`, `ImpliedVol`, `MonteCarlo`, `Rates.Curve`, `Rates.SwaptionBlack`, `Rates.HullWhite`) |
+| `QuantPricing` | Class library mirroring the Python modules (`BlackScholes`, `Greeks`, `ImpliedVol`, `MonteCarlo`, `YieldCurve`, `Swaption`, `HullWhite`; possibly grouped under a `Rates` namespace in C#) |
 | `QuantPricing.Tests` | Unit tests plus the runner for the shared JSON test cases |
 | `QuantPricing.Benchmarks` | Performance benchmarks (Phase 5) |
 
@@ -213,3 +224,39 @@ Entries are never deleted. When a decision is reversed, the old entry is marked 
 - **Decision**: the check is |MC − reference| ≤ k · SE with k = 4, using the standard error reported by the same run; the reference is always analytical. Shared cases use the tolerance type `standard_errors` in `tests/shared/monte_carlo_cases.json`, plus `absolute` for deterministic cases (SE = 0). Tests also bound the SE itself, so a huge error bar cannot make them pass.
 - **Alternatives**: "reference inside the 95 % interval" (k = 1.96: one miss in twenty runs for a correct code, so a grid of checks would depend on the seed); a fixed absolute tolerance (scale-dependent, not tied to N); comparing to a stored Python MC output (circular, and not portable to C#).
 - **Consequences**: a correct implementation fails a single check with probability about 6.3e-5; a bias of a few SE is detected. The rule needs enough paths for the CLT to apply (100 000 in the tests), and it cannot detect a bias smaller than about 4 SE.
+
+### ADR-012: Rates code as three flat modules, not a `rates/` sub-package
+
+- **Status**: Accepted
+- **Phase**: 4
+- **Context**: the plan named `rates/curve.py`, `rates/swaption_black.py`, `rates/hull_white.py`. The package is small (seven modules) and every other module is flat.
+- **Decision**: `yield_curve.py`, `swaption.py`, `hull_white.py` at the top level of `quant_pricing`, all exported from `__init__.py`. `swaption.py` rather than `swaption_black.py` because it also holds the swap building blocks (schedule, annuity, forward swap rate) that Hull-White uses.
+- **Alternatives**: a `rates/` sub-package (one more `__init__.py` and import level for three files; worth it only if the rates code grows, e.g. multi-curve, bootstrapping, SABR).
+- **Consequences**: imports stay `from quant_pricing import ...` everywhere; moving to a sub-package later is a mechanical change with re-exports. The C# port may still group them in a `Rates` namespace.
+
+### ADR-013: Yield curve: immutable object, log-linear interpolation on discount factors
+
+- **Status**: Accepted
+- **Phase**: 4
+- **Context**: swaptions and Hull-White need DF(t) at arbitrary dates from a handful of pillars; the curve is used by many functions and must not change underneath them.
+- **Decision**: a `YieldCurve` class built from (tenors, DFs) or (tenors, continuously compounded zero rates), pillars stored as tuples, with query methods. Interpolation: linear in ln DF (piecewise-constant instantaneous forwards), a pillar (0, 1) added, flat-forward extrapolation after the last pillar.
+- **Alternatives**: free functions taking two lists (every call re-validates the pillars, and callers can pass inconsistent lists); linear on zero rates (sawtooth forwards); linear on DF (negative forwards possible); cubic spline or monotone convex (smooth forwards but non-local or a much longer algorithm). Detailed in theory section 5.
+- **Consequences**: validation happens once at construction; queries are O(log n) by binary search; DF > 0 always; forwards are readable but discontinuous at pillars. No bootstrapping: the curve is an input.
+
+### ADR-014: Hull-White in the state x = r − φ, Jamshidian closed form, exact Monte Carlo as the check
+
+- **Status**: Accepted
+- **Phase**: 4
+- **Context**: the model must reprice the initial curve exactly; the roadmap asks for European swaptions consistent with Monte Carlo or tree prices.
+- **Decision**: write r = x + φ with x an Ornstein-Uhlenbeck process; all formulas use P(0, ·) only, never θ(t) or f(0, t). European swaptions are priced by Jamshidian's decomposition (critical state by bracketing + bisection, then a sum of zero-coupon bond options using the shared `black_formula`). A Monte Carlo pricer that samples (x(T_0), ∫x) exactly at expiry validates the closed form within 4 SE (ADR-011). `HullWhiteModel` is a frozen dataclass validated in `__post_init__`; a and σ are inputs, not calibrated.
+- **Alternatives**: the r-formulation with θ(t) (needs f(0,t) and its derivative, discontinuous with log-linear curves); numerical integration over x as the pricer (kept as the independent test reference); a trinomial tree (deferred with Bermudans, ADR-015); Newton for x* (faster, but needs a derivative and a safeguard; bisection on a monotone function cannot fail); Euler time stepping for the Monte Carlo (biased and unnecessary for a European payoff).
+- **Consequences**: the fit P(0, T) = DF(T) holds to rounding for any (a, σ); a swaption costs about 0.2 ms; the Monte Carlo check is independent of the root search and of the bond option formula. The precision of V(t, T) degrades for very small a τ (documented); a = 0 (Ho-Lee) is rejected.
+
+### ADR-015: Bermudan swaptions deferred
+
+- **Status**: Accepted
+- **Phase**: 4
+- **Context**: the roadmap includes a Bermudan swaption "only if the scope remains manageable".
+- **Decision**: not implemented in Phase 4; documented as the first extension of `hull_white.py` (theory section 7, "Bermudan swaptions: deferred").
+- **Alternatives**: a Hull-White trinomial tree (branching geometry and j_max switch, forward induction with Arrow-Debreu prices to fit the curve, exercise dates on the grid, convergence study); a PDE in x (Crank-Nicolson, boundary conditions); Longstaff-Schwartz regression on the exact Monte Carlo paths (choice of basis functions, in-sample bias, a lower bound only). Each is a module of its own size, with its own tests and convergence behaviour to explain.
+- **Consequences**: Phase 4 covers European exercise only. The delivered pieces (x-state, bond formula, exact sampler, Jamshidian as a European reference for a future tree) are the foundation for the extension. The owner can explain why Bermudans need a lattice or regression (continuation value depends on the state) without having to defend a rushed implementation.

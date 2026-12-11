@@ -38,6 +38,7 @@ For Monte Carlo cases, `expected` will hold the analytical reference, and the ch
 | File | Phase | Content |
 |------|-------|---------|
 | `black_scholes_cases.json` | 2 | Prices and Greeks: reference ATM call/put, Hull textbook examples, expiry 0 and volatility 0 cases |
+| `rates_cases.json` | 4 | Yield curve (DF at, between and beyond pillars, zero rate, forward rate), forward swap rate, Hull's Black swaption example, Hull-White fit to the curve, Hull-White swaptions (σ = 0 closed form and four cases from independent numerical integration) |
 | `monte_carlo_cases.json` | 3 | Monte Carlo prices checked statistically against analytical references: ATM call (plain and antithetic), ATM put, Hull index call with dividend yield, expiry 0 |
 
 ## Format used in Phase 2 (`black_scholes_cases.json`)
@@ -59,3 +60,10 @@ Same structure as the Black-Scholes file, with these differences:
 - Tolerance type `standard_errors`: the check is |MC price − expected| ≤ value × SE, where SE is the standard error returned by the same run. All stochastic cases use 4 SE: a correct estimator misses with probability about 6.3e-5 per case, so a failure points to a bug, not to bad luck (ADR-011 in [docs/architecture.md](../../docs/architecture.md)). Rounded textbook references are used only where the rounding is far below one SE (Hull's 51.83: rounding ≤ 0.005, SE about 0.1).
 - Tolerance type `absolute` is kept for deterministic cases (expiry 0), whose standard error is 0.
 - Seeds are not portable: Python's `random.Random` and .NET's `System.Random` produce different draws for the same seed. The C# runner (Phase 5) must apply the statistical check with its own standard error, not compare its prices to Python's.
+
+## Format used in Phase 4 (`rates_cases.json`)
+
+- `curves` (top level) defines each curve once by `tenors` and continuously compounded `zero_rates`; a case refers to it by name in `curve`. Both languages must build it with the same interpolation (log-linear on DF, pillar (0, 1), flat-forward extrapolation).
+- `function` names one API function: a curve method (`discount_factor`, `zero_rate`, `forward_rate`), a swap function taking the curve first (`forward_swap_rate`, `annuity`, `black_swaption_price`), or a Hull-White function taking the model first (`zero_coupon_bond_price`, `jamshidian_swaption_price`); `inputs` holds its keyword arguments.
+- `model` gives the Hull-White parameters (`mean_reversion`, `volatility`) when needed.
+- `expected.value` is a single number; tolerances are all `absolute`. Closed-form cases use 1e-14; Hull's example 0.005 (the textbook rounds to 2 decimals); the Hull-White swaptions 1e-11, their values coming from an independent numerical integration of the payoff (`swaption_by_integration` in `python/tests/test_hull_white.py`, 6400 Simpson intervals), not from Jamshidian's formula. These four values were also re-derived outside the library with NumPy/SciPy in the textbook short-rate formulation (differences ≤ 3e-15).

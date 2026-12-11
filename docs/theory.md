@@ -344,62 +344,279 @@ Measured with `examples/monte_carlo_example.py` (reference call S = K = 100, r =
 
 ---
 
-## 5. Swaptions: Black model (Phase 4)
+## 5. Yield curve (Phase 4)
+
+Code: [`python/quant_pricing/yield_curve.py`](../python/quant_pricing/yield_curve.py), class `YieldCurve(tenors, discount_factors)`, constructor `YieldCurve.from_zero_rates(tenors, zero_rates)`, methods `discount_factor(t)`, `zero_rate(t)`, `forward_rate(start, end)`, `instantaneous_forward_rate(t)`.
+
+Notation: DF(t) = P(0, t) is the discount factor, the value today of 1 paid at t; z(t) the continuously compounded zero rate; f(0, t) the instantaneous forward rate; t_0 = 0 < t_1 < … < t_n the pillars.
 
 ### Assumptions
-_TODO (Phase 4)._
+- One curve both discounts and projects (single-curve world, no OIS/IBOR basis).
+- The curve is given directly by pillar discount factors (or zero rates); there is no bootstrapping from deposits, FRAs or swaps.
+- Time is already a year fraction: no calendar, no day count, no settlement lag.
+- Discount factors are strictly positive. They need not be decreasing: negative rates are allowed.
 
 ### Formulas
-_TODO (Phase 4): forward swap rate, annuity, Black payer/receiver formulas._
+
+    DF(t) = exp(−z(t) t)                         z(t) = −ln DF(t) / t
+    f(0, t) = −d ln DF(t) / dt                   DF(t) = exp(−∫₀ᵗ f(0, s) ds)
+    F(s, e) = (DF(s) / DF(e) − 1) / (e − s)      simply compounded forward over [s, e]
+
+**Log-linear interpolation on discount factors.** For t_i ≤ t ≤ t_{i+1}, with w = (t − t_i) / (t_{i+1} − t_i):
+
+    ln DF(t) = (1 − w) ln DF(t_i) + w ln DF(t_{i+1})       i.e.  DF(t) = DF(t_i)^{1−w} DF(t_{i+1})^w
+
+Differentiating, the instantaneous forward is **constant on each segment**:
+
+    f_i = (ln DF(t_i) − ln DF(t_{i+1})) / (t_{i+1} − t_i) = (z_{i+1} t_{i+1} − z_i t_i) / (t_{i+1} − t_i)
+
+**Extrapolation.** Before the first pillar, the pillar (0, DF = 1) is always added, so the first segment has forward z_1 and z(t) = z_1 is flat. After the last pillar, the last segment's forward f_{n−1} is kept ("flat forward"): ln DF(t) = ln DF(t_n) − f_{n−1} (t − t_n).
 
 ### Intuition
-_TODO (Phase 4)._
+- A discount factor is a price; a zero rate is the same information as a yield; the instantaneous forward is the rate the market "locks in" for an infinitesimal period at t.
+- Log-linear on DF is the same as saying "the overnight rate is constant between two pillars". It is the simplest interpolation that is consistent with no-arbitrage (DF stays positive) and gives forwards one can read off a table.
+- Its weakness is visible in the same table: forwards jump at each pillar (on the example curve, 3.20 % on (0.5, 1], 3.50 % on (1, 2], …). Fine for pricing, not for risk reports that look at smooth forward curves.
 
 ### Computation
-_TODO (Phase 4): schedule, discount factors from the curve, annuity, forward swap rate, Black formula._
+1. Constructor: validate types, lengths, `tenors` > 0 strictly increasing, DF > 0, no NaN/∞; store `(0, t_1, …, t_n)` and `(0, ln DF_1, …, ln DF_n)` as tuples.
+2. `_segment(t)`: index i of the segment containing t, by binary search (`bisect_right`), capped at the last segment for extrapolation.
+3. `_segment_forward(i)`: f_i from the two stored log DFs.
+4. `_log_discount_factor(t)` = ln DF(t_i) − f_i (t − t_i). This single line does interpolation **and** extrapolation (after the last pillar i is the last segment).
+5. Public methods: `discount_factor` = exp of step 4; `zero_rate` = −step 4 / t (at t = 0, the limit f_0); `forward_rate` from two discount factors; `instantaneous_forward_rate` = f_i.
 
 ### Numerical choices
-_TODO (Phase 4): day count and schedule conventions, curve interpolation used._
+- **Interpolate ln DF, store ln DF**: the interpolated quantity is stored once, so each query is one binary search, a subtraction, a product and one `exp`.
+- **Binary search** (`bisect`) rather than a linear scan: O(log n) per query, standard library, and a one-liner to explain.
+- **Pillar at a segment boundary**: a pillar belongs to the segment on its right (`bisect_right`), so `instantaneous_forward_rate` at a pillar returns the right-hand forward; DF and zero rate are continuous there, so the choice does not affect them.
+- **`zero_rate(0)`** returns the limit f_0 instead of raising on 0/0, so that a caller can tabulate z(t) from t = 0.
 
 ### Edge cases
-_TODO (Phase 4): low or negative forward rates under a lognormal model, very short expiry._
+- **t = 0**: DF = 1 exactly; zero rate = first segment's forward.
+- **Single pillar**: one segment from 0, so the curve is flat in zero rate everywhere (tested).
+- **Negative rates**: allowed (DF > 1 is accepted); only DF ≤ 0 is rejected because ln DF must exist.
+- **Non-decreasing DFs** (negative forwards on a segment): accepted, the forward on that segment is negative; DF is decreasing on every segment with a positive forward (tested on a fine grid).
+- **Far extrapolation**: flat forward, so DF decays exponentially; nothing breaks, but the result is a model assumption, not market information.
 
 ### Alternatives considered
-_TODO (Phase 4): normal (Bachelier) model, shifted lognormal._
+- **Linear on zero rates**: very common and smooth-looking in z, but the implied forward f = z + t z′ has a sawtooth shape and can become negative or jump wildly for steep curves; not as easy to state in one sentence.
+- **Linear on DF**: can produce negative forwards between pillars even on an increasing zero curve and breaks positivity when extrapolated. Rejected.
+- **Cubic splines** (on zero rates or log DF): smooth forwards, but non-local (moving one pillar changes the whole curve), can overshoot, and the algorithm (tridiagonal system, boundary conditions) is harder to defend in two minutes.
+- **Monotone convex (Hagan-West)**: the market standard for smooth, positive forwards, but a substantial algorithm; a natural extension.
+- **Bootstrapping from instruments**: needed in production; out of scope because the phase is about pricing swaptions on a given curve. The curve "reprices its inputs" in the sense that the pillars are returned exactly.
 
 ### Limitations
-_TODO (Phase 4)._
+- Single curve: no OIS discounting with separate IBOR/RFR projection curves.
+- No calendar, day count or business-day conventions.
+- Piecewise-constant forwards: discontinuous at pillars, so sensitivities to forwards at a pillar are not smooth.
+- No bootstrapping, no curve risk (bucketed DV01).
 
 ### References
-_TODO (Phase 4)._
+- P. Hagan, G. West (2006), *Interpolation methods for curve construction*, Applied Mathematical Finance 13(2): comparison of linear, log-linear (raw), spline and monotone-convex methods.
+- J. C. Hull, *Options, Futures, and Other Derivatives*, chapter "Interest rates" (zero rates, forward rates, continuous compounding).
+- Reference values in the tests and in `tests/shared/rates_cases.json` are closed forms such as exp(−(0.5 · 0.031 · 1 + 0.5 · 0.033 · 2)) for DF(1.5), evaluated independently of the interpolation code.
 
 ---
 
-## 6. Hull-White one-factor (Phase 4)
+## 6. Swaptions: Black model (Phase 4)
+
+Code: [`python/quant_pricing/swaption.py`](../python/quant_pricing/swaption.py), public functions `fixed_leg_schedule`, `annuity`, `forward_swap_rate`, `black_formula`, `black_swaption_price(curve, expiry, swap_tenor, strike, volatility, swaption_type, payments_per_year=1, notional=1.0)`.
+
+Notation: T_0 = option expiry = swap start; T_1 < … < T_n the fixed payment dates; τ_i = T_i − T_{i−1}; K the strike (fixed rate); σ the Black volatility of the swap rate.
 
 ### Assumptions
-_TODO (Phase 4)._
+- Single curve (section 5): the floating leg is worth DF(T_0) − DF(T_n).
+- Under the **annuity measure** (numeraire A(t) = Σ τ_i P(t, T_i)) the forward swap rate is lognormal with constant volatility σ.
+- The swap starts at the option expiry, all fixed periods have the same length (swap_tenor × payments_per_year is a whole number).
+- Forward swap rate and strike are strictly positive (lognormal model).
 
 ### Formulas
-_TODO (Phase 4): short-rate dynamics, fit to the initial curve, zero-coupon bond price, swaption pricing, Bermudan (if in scope)._
+
+    A = Σ_{i=1..n} τ_i DF(T_i)                                      annuity (PV01 of the fixed leg per unit rate)
+    S = (DF(T_0) − DF(T_n)) / A                                      forward swap rate
+    payer    = N · A · [ S Φ(d1) − K Φ(d2) ]
+    receiver = N · A · [ K Φ(−d2) − S Φ(−d1) ]
+    d1 = (ln(S/K) + σ² T_0 / 2) / (σ √T_0),   d2 = d1 − σ √T_0
+
+**Parity**: payer − receiver = N · A · (S − K), the value of the forward-starting payer swap.
+
+**Why Black under the annuity measure.** At expiry the payer swaption pays A(T_0) · max(S(T_0) − K, 0) (exercise into a swap whose value is A(T_0)(S(T_0) − K)). S(t) = (P(t,T_0) − P(t,T_n)) / A(t) is a traded asset divided by the annuity, so it is a martingale when A is the numeraire. Then
+
+    V(0) = A(0) · E^A[ max(S(T_0) − K, 0) ]
+
+and with S lognormal this expectation is Black's call formula on the forward S, with no extra discounting (the discounting is inside A(0)).
 
 ### Intuition
-_TODO (Phase 4)._
+- A payer swaption is a **call on the swap rate**, a receiver a **put**. The annuity converts "rate points" into money: 1 % of swap rate is worth A × 1 % of notional.
+- At the money (K = S) payer = receiver, by parity.
+- σ here is a **relative** volatility (20 % means the rate moves by about 20 % of its level per √year): at a 4 % rate, that is about 80 bp per √year.
 
 ### Computation
-_TODO (Phase 4): fit to the initial curve, bond price function, Jamshidian decomposition (critical rate search, sum of bond options), lattice construction and backward induction if Bermudans are in scope._
+In the order of the code:
+1. `validate_swaption_type`, notional > 0.
+2. `annuity` → `validate_curve`, `fixed_leg_schedule` (→ `validate_swap_terms`), `accrual_fractions`, then A = `fsum`(τ_i · DF(T_i)).
+3. `forward_swap_rate`: S = (DF(T_0) − DF(T_n)) / A.
+4. Payer → call, receiver → put; `black_formula(S, K, σ, T_0, type)`, which validates F, K > 0, σ ≥ 0, T ≥ 0 and returns the intrinsic value when σ√T = 0.
+5. Multiply by A and the notional.
 
 ### Numerical choices
-_TODO (Phase 4): root-finding method for the critical rate, tree time step and branching, calibration approach._
+- **Schedule as expiry + i/m**, the last date set to expiry + tenor exactly: no accumulated rounding from repeated additions.
+- **Whole-number check with tolerance 1e-9** on swap_tenor × payments_per_year (0.3 × 10 = 3.0000000000000004 in binary floating point).
+- **`math.fsum`** for the annuity: exact summation, so the annuity does not depend on the order of the terms.
+- **`black_formula` is separate from `black_scholes.price`**: the swaption is a Black-76 option on a forward, not an option on a spot with a dividend yield; writing it on F directly avoids inventing a fake spot and rate. Its agreement with `price` when F = S e^{(r−q)T} is tested. It is reused by the Hull-White bond option (section 7).
+- **Normal CDF**: `norm_cdf` from `black_scholes.py` (ADR-003).
 
 ### Edge cases
-_TODO (Phase 4): mean reversion close to zero, very small volatility, exercise dates close to each other._
+- **σ = 0 or T_0 = 0**: intrinsic value A · max(±(S − K), 0), by the explicit branch in `black_formula` (tested, and continuous with σ = 1e-8).
+- **Very large σ**: payer → A · S (the call tends to the forward), receiver → A · K (tested).
+- **S ≤ 0 or K ≤ 0**: `ValueError`, because the lognormal model has no meaning there (tested with a curve with negative rates). This is the main practical limit of the model since 2015 (EUR and CHF negative rates).
+- **Fractional number of periods** (e.g. 2.5 years annual): `ValueError` rather than a silent stub period.
 
 ### Alternatives considered
-_TODO (Phase 4): Monte Carlo vs tree vs PDE; regression methods for Bermudans; reasons for any scope cut._
+- **Normal (Bachelier) model**: S normal with absolute volatility σ_N; works with negative rates and is now the market quotation convention in EUR. Rejected for this phase because the roadmap asks for Black and the cited reference (Hull) is lognormal; it is a one-function extension (`bachelier_formula`), and the Hull-White model of section 7 is itself a normal-rates model.
+- **Shifted lognormal**: S + shift lognormal; handles moderately negative rates with Black's formula, at the cost of a shift parameter that must be agreed with the market.
+- **SABR**: gives a smile in K; out of scope (no smile data in this lab).
 
 ### Limitations
-_TODO (Phase 4)._
+- One flat volatility per swaption: no smile, no cube.
+- Single curve, no spot lag, no day count, equal fixed periods, physical settlement assumed (cash-settled swaptions use a different annuity).
+- Lognormal: undefined for S ≤ 0 or K ≤ 0.
 
 ### References
-_TODO (Phase 4)._
+- F. Black (1976), *The pricing of commodity contracts*, Journal of Financial Economics 3.
+- F. Jamshidian (1997), *LIBOR and swap market models and measures*, Finance and Stochastics 1 (annuity / swap measure).
+- J. C. Hull, *Options, Futures, and Other Derivatives*, chapter "Interest rate derivatives: the standard market models", European swaption example: flat 6 % continuously compounded curve, 5-year option on a 3-year swap, semi-annual payments, K = 6.2 %, σ = 20 %, notional 100: forward swap rate 6.0909 %, value 2.07. The code gives 6.0909 % and 2.0710 (shared case `black_swaption_hull_example`, tolerance 0.005 for the rounding).
+- D. Brigo, F. Mercurio (2006), *Interest Rate Models: Theory and Practice*, 2nd ed., Springer (Black's formula for swaptions and the swap measure).
+
+---
+
+## 7. Hull-White one-factor (Phase 4)
+
+Code: [`python/quant_pricing/hull_white.py`](../python/quant_pricing/hull_white.py), class `HullWhiteModel(curve, mean_reversion, volatility)`, functions `zero_coupon_bond_price`, `zero_coupon_bond_option_price`, `jamshidian_swaption_price`, `monte_carlo_swaption_price`.
+
+Notation: a = mean reversion, σ = absolute volatility of the short rate; P(0, T) = DF(T) from the curve; τ = T − t.
+
+### Assumptions
+- Under the risk-neutral measure the short rate follows dr = (θ(t) − a r) dt + σ dW, one Brownian motion, constant a > 0 and σ ≥ 0.
+- θ(t) is chosen so that the model reprices the initial curve P(0, T) for every T.
+- a and σ are **given**, not calibrated (see Alternatives).
+- Swaption conventions as in section 6 (single curve, swap starting at expiry, equal periods).
+
+### Formulas
+
+**State variable.** Write r(t) = x(t) + φ(t) with φ deterministic. Then
+
+    dx = −a x dt + σ dW,   x(0) = 0        (Ornstein-Uhlenbeck, Gaussian, mean 0 under Q)
+
+and all of θ is absorbed in φ. The code never computes θ or φ: every formula below needs the curve only through P(0, ·).
+
+**Building blocks.**
+
+    B(t, T)  = (1 − e^{−aτ}) / a                                 sensitivity of ln P(t, T) to x(t)
+    Var x(t) = σ² (1 − e^{−2at}) / (2a)
+    V(t, T)  = σ²/a² [ τ − 2 B(t,T) + (1 − e^{−2aτ}) / (2a) ]     variance of ∫_t^T x(s) ds given x(t)
+    C(t)     = σ²/a [ B(0,t) − (1 − e^{−2at}) / (2a) ]             Cov(x(t), ∫_0^t x(s) ds)
+
+**Zero-coupon bond.** Since ∫x is Gaussian, E_t[exp(−∫_t^T x)] = exp(−B(t,T) x(t) + V(t,T)/2). Requiring P(0, T) = E[exp(−∫_0^T r)] for every T fixes exp(−∫ φ) and gives
+
+    P(t, T | x) = P(0, T) / P(0, t) · exp( ½ [V(t,T) − V(0,T) + V(0,t)] − B(t,T) x )
+
+At t = 0, x = 0 this is P(0, T) **exactly**: the fit to the curve is built into the formula, whatever a and σ. This is the textbook A(t,T) e^{−B r} form (Brigo-Mercurio, section 3.3) rewritten in x instead of r; the equivalence was checked numerically (below).
+
+**Zero-coupon bond option.** Under the T-forward measure, the forward bond price P(T, S) / P(T, T) = P(T, S) is lognormal with total volatility
+
+    σ_P = B(T, S) · √Var x(T)
+    call = P(0, T) · Black(F = P(0,S)/P(0,T), K, σ_P) = P(0,S) Φ(h) − K P(0,T) Φ(h − σ_P)
+    h    = ln(P(0,S) / (K P(0,T))) / σ_P + σ_P / 2
+    call − put = P(0, S) − K P(0, T)
+
+**Jamshidian's decomposition.** A payer swaption = a put, strike 1, on the coupon bond paying c_i = K τ_i at T_i and 1 more at T_n (fixed leg plus notional; the floating leg plus notional is worth 1 at T_0). In a one-factor model every P(T_0, T_i | x) is strictly decreasing in x, so the coupon bond Σ c_i P(T_0, T_i | x) is too, from +∞ to 0. Hence a unique x* with
+
+    Σ c_i P(T_0, T_i | x*) = 1,      X_i := P(T_0, T_i | x*)   (so Σ c_i X_i = 1)
+
+and, path by path, max(1 − Σ c_i P_i, 0) = Σ c_i max(X_i − P_i, 0): either x ≥ x* and every P_i ≤ X_i, or x < x* and every term is 0. Therefore
+
+    payer    = N · Σ c_i · ZBPut(T_0, T_i, X_i)
+    receiver = N · Σ c_i · ZBCall(T_0, T_i, X_i)
+
+**Exact Monte Carlo.** (x(T_0), I = ∫_0^{T_0} x) is a Gaussian pair with variances Var x(T_0), V(0, T_0) and covariance C(T_0). With Z1, Z2 independent N(0,1):
+
+    x = √Var x · Z1,     I = C/√Var x · Z1 + √(V − C²/Var x) · Z2
+    discount = P(0, T_0) e^{−V(0,T_0)/2} · e^{−I}               (so that E[discount] = P(0, T_0))
+    sample   = discount · max(±(1 − Σ c_i P(T_0, T_i | x)), 0)
+
+### Intuition
+- **a (mean reversion)**: how fast rates are pulled back; it makes long rates less volatile than short ones (B(t,T) ≤ T − t), and it sets the correlation between rates of different maturities only through B. Larger a → lower swaption prices for long underlyings.
+- **σ (volatility)**: an **absolute** volatility, in rate units: 0.01 = 100 bp per √year. Rates are Gaussian, so they can go negative (here an advantage in a negative-rate world, a weakness in theory).
+- **Fit to the curve**: θ(t) has one degree of freedom per date, exactly what is needed to match P(0, T) for every T. That is why the model is "arbitrage-free w.r.t. today's curve" and why a and σ are left free for the volatility market.
+- **Jamshidian**: in one factor, everything moves together, so "the swap is in the money" is the same event as "each zero-coupon bond is below its strike"; the option on a sum becomes a sum of options.
+
+### Computation
+`jamshidian_swaption_price`, in the order of the code:
+1. `validate_swaption_inputs` (model type, swaption type, K > 0, notional > 0); the swap terms are validated inside `fixed_leg_schedule`.
+2. `coupon_bond_cashflows`: payment times T_i and c_i = K τ_i, plus 1 on the last.
+3. `coupon_bond_terms`: for each cash flow, (c_i · A_i, B_i) with `bond_price_coefficients`, so that the coupon bond at x is Σ c_i A_i e^{−B_i x}. Computed once, reused at every root-search step.
+4. `critical_state`: bracket [−1, 1], doubled (at most 10 times) until the excess value (bond − 1) is positive on the left and negative on the right, then bisection to a width of 1e-14.
+5. For each i: X_i = `zero_coupon_bond_price`(T_0, T_i, x*), then `zero_coupon_bond_option_price` (put for a payer, call for a receiver), weighted by c_i, summed with `fsum`, times the notional.
+
+`monte_carlo_swaption_price`: same validation plus `validate_simulation_settings` (shared with Phase 3); if Var x(T_0) = 0, return the closed form with SE 0; else build the terms once, `StateDiscountSampler.for_date` (four coefficients), then one (x, discount) pair per path, payoff as above, `mean_and_standard_error`, 95 % interval.
+
+### Numerical choices
+- **Bisection for x\***, not Newton: the function is monotone and the bracket is found by doubling, so bisection cannot fail and needs no derivative; about 48 halvings from width 2 to 1e-14, each costing n exponentials. Newton would converge in a few steps but needs the derivative and a safeguard; not worth it at 0.2 ms per swaption.
+- **Tolerance 1e-14 on x\***: far below a basis point (1e-4); the residual Σ c_i X_i − 1 is checked at 1e-13 in the tests.
+- **Overflow guard**: at very negative x the exponentials can overflow; `coupon_bond_value` catches `OverflowError` and returns +∞, which is still "above 1" for the bracket search. Stress-tested with K = 10 and K = 1e-8, a from 1e-6 to 3, σ up to 20 %: no exception, parity holds within 4e-14.
+- **`math.expm1`** in B, Var x and V: accurate for small a τ. The bracket of V(t,T) still cancels for small a τ (terms of size τ cancelling to about a²τ³/3): about 2·log10(1/(aτ)) digits are lost (6 digits at aτ = 1e-3). Acceptable for a ≥ 1e-4 with maturities ≥ 1 month; the Ho-Lee limits are tested at a = 1e-4.
+- **Exact simulation** of (x, ∫x) at T_0 only: a European swaption needs nothing else, so there is no time grid and no discretisation bias (same reasoning as ADR-008).
+- **Deterministic case** (Var x(T_0) = 0): closed form returned, SE 0, as in Phase 3.
+
+### Edge cases
+- **σ = 0**: bonds are deterministic, the swaption is its intrinsic value on the forward swap rate, equal to Black at zero volatility (tested at σ = 0 and 1e-9; shared case `hw_swaption_zero_volatility`).
+- **Expiry 0**: Var x = 0, intrinsic value A · max(S − K, 0) (tested).
+- **a → 0** (Ho-Lee): rejected at a = 0 (`ValueError`: B = τ needs other formulas); a = 1e-4 works and matches the Ho-Lee limits to 1e-3 relative (tested).
+- **K ≤ 0**: rejected, because Jamshidian needs positive coupons for the coupon bond to be monotone in x.
+- **Negative rates**: allowed in the curve and produced by the model; nothing in the formulas requires positive rates.
+
+### Measured validation
+- Fit: P(0, T) from the model equals DF(T) to 1e-15 at pillars, between pillars and in extrapolation, for several (a, σ).
+- Bonds at t > 0: P(0,t) · E^t[P(t,T | x)] / P(0,T) = 1 to 1e-12, by Simpson integration over the Gaussian state under the t-forward measure (no-arbitrage consistency).
+- Jamshidian vs an independent pricer in the tests (Simpson integration of the payoff over x, in `test_hull_white.py`, using neither x* nor the bond options): agreement within 1e-11 on a 10-case grid (5 swaptions × payer/receiver).
+- Shared-case values were re-derived outside the library with NumPy/SciPy in the textbook short-rate form (Brigo-Mercurio's A(t,T)e^{−B r}, r(T_0) Gaussian under the T_0-forward measure, adaptive `scipy.integrate.quad`): 5y×5y payer 0.0275897453506, receiver 0.0261568757330, 1y×5y receiver 0.0093602516375, 2y×10y payer 0.0091308573486; differences ≤ 3e-15.
+- Monte Carlo vs Jamshidian, 50 000 paths, seed 42, same 10-case grid: within 4 SE (ADR-011) with SE below 3 % of the price. In `examples/rates_example.py` (100 000 paths, seed 2024, 5y×5y, 3 strikes × 2 types): |error| / SE between 0.15 and 1.80.
+
+Example (upward curve of the example, a = 5 %, σ = 1 %, 5y into 5y semi-annual, A = 3.749398, S = 4.0382 %):
+
+| Strike | Type | Black (σ = 20 %) | HW Jamshidian | HW Monte Carlo (SE) |
+|--------|------|------------------|---------------|---------------------|
+| 3.2306 % | payer | 0.042129 | 0.044615 | 0.044668 (0.000138) |
+| 4.0382 % | payer | 0.026790 | 0.026871 | 0.026892 (0.000112) |
+| 5.0478 % | payer | 0.014809 | 0.012160 | 0.012171 (0.000076) |
+| 5.0478 % | receiver | 0.052661 | 0.050012 | 0.049763 (0.000182) |
+
+Black and Hull-White are different models: with σ_HW = 1 % normal and σ_Black = 20 % lognormal at the money the two prices differ by 0.3 % (0.026790 vs 0.026871: 20 % lognormal at a 4 % rate is about 80 bp normal, a similar at-the-money volatility), but away from the money HW gives a **skew** (higher prices for low strikes, lower for high strikes than Black), the signature of a normal model.
+
+### Alternatives considered
+- **Numerical integration over x** (what the tests do): one-dimensional and accurate, but needs a quadrature rule and a kink location; kept as the independent test reference rather than the pricer.
+- **Monte Carlo as the pricer**: slow (0.34 s for 100 000 paths vs 0.2 ms for Jamshidian) and noisy; kept as a validation of the closed form, as the roadmap asks.
+- **Trinomial tree (Hull-White 1994)**: prices European and Bermudan swaptions; see "Bermudan swaptions" below.
+- **PDE (Crank-Nicolson in x)**: same scope as the tree, more machinery (grid, boundary conditions, stability).
+- **Writing the model in r with θ(t)**: needs f(0, t) and its derivative, which are discontinuous for log-linear curves; the x-formulation needs only P(0, ·). Rejected.
+- **Calibration of a and σ** to swaption prices (e.g. σ by root search on a co-terminal strip, a fixed): a natural next step but a separate optimisation problem; the roadmap's "calibration approach" is documented here: θ is calibrated exactly to the curve by construction, a and σ are inputs.
+
+### Bermudan swaptions: deferred (scope cut)
+A Bermudan swaption can be exercised on several dates; at each one the holder compares the exercise value with the continuation value E[discounted future value | x], which depends on the state. A closed form does not exist: one needs a **lattice** (trinomial tree, PDE grid) that computes continuation values by backward induction, or a **regression** method (Longstaff-Schwartz) that estimates them from Monte Carlo paths.
+
+Decision (ADR-015): **not implemented in Phase 4**. A Hull-White trinomial tree requires its own module: the branching geometry (Δx = σ√(3Δt), switch to up/down branching at j_max ≈ 0.184/(aΔt)), forward induction with Arrow-Debreu prices to fit the curve at each time step, exercise dates aligned on the time grid, and its own convergence study (oscillation in the number of steps). Its validation would be the European price from Jamshidian (a tree with a single exercise date must reproduce it) and the bound Bermudan ≥ the most valuable of its European components. Done properly it roughly doubles the size of the phase, and each piece must be explainable in an interview; done hastily it would break the explainability rule. The European machinery delivered here (x-state, bond formula, exact Monte Carlo) is exactly what the tree or a Longstaff-Schwartz extension would build on.
+
+### Limitations
+- One factor: all rates are perfectly correlated, so the model cannot price products that depend on curve decorrelation (spread options) and gives a poor fit to a whole swaption matrix with constant (a, σ).
+- Gaussian rates: negative rates have positive probability; no smile beyond the normal-model skew.
+- Constant a and σ (no piecewise-constant σ(t) for calibration to a co-terminal strip).
+- Single curve; European exercise only (Bermudan deferred).
+- Precision loss in V(t, T) for very small a τ (documented above).
+
+### References
+- J. Hull, A. White (1990), *Pricing interest-rate-derivative securities*, Review of Financial Studies 3(4).
+- F. Jamshidian (1989), *An exact bond option formula*, Journal of Finance 44(1).
+- D. Brigo, F. Mercurio (2006), *Interest Rate Models: Theory and Practice*, 2nd ed., Springer: section 3.3 (Hull-White: exact fit to the curve, bond price, bond options, Jamshidian's decomposition for swaptions, dynamics under the T-forward measure).
+- J. Hull, A. White (1994), *Numerical procedures for implementing term structure models I: single-factor models*, Journal of Derivatives 2(1) (trinomial tree, for the deferred Bermudan).
+- F. Longstaff, E. Schwartz (2001), *Valuing American options by simulation: a simple least-squares approach*, Review of Financial Studies 14(1).
+- P. Glasserman (2003), *Monte Carlo Methods in Financial Engineering*, section 3.3 (exact simulation of Gaussian short-rate models with the discount factor).
